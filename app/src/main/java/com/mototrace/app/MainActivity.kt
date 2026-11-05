@@ -181,6 +181,9 @@ private fun MotoTraceMainScreen(vm: MainViewModel = viewModel()) {
                 phase = runtime.phase,
                 liveKm = runtime.liveDistanceMeters / 1000.0,
                 candidateM = runtime.candidateMeters,
+                candidateMotoHits = runtime.candidateMotoHits,
+                requiredMotoHits = runtime.requiredMotoHits,
+                lastSpeedKmh = runtime.lastSpeedKmh,
                 onStartListening = {
                     permSnapshot = PermissionCompatHelper.inspect(context)
                     if (!permSnapshot.canTrackPassively) {
@@ -416,6 +419,9 @@ private fun PassiveControlCard(
     phase: RideStateMachine.Phase,
     liveKm: Double,
     candidateM: Double,
+    candidateMotoHits: Int,
+    requiredMotoHits: Int,
+    lastSpeedKmh: Float,
     onStartListening: () -> Unit,
     onForceStartRide: () -> Unit,
     onFinishRide: () -> Unit,
@@ -431,10 +437,11 @@ private fun PassiveControlCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val spdLabel = if (lastSpeedKmh > 0.5f) " · 当前 ${lastSpeedKmh.toInt()} km/h" else ""
             val (badge, desc) = when {
-                !runtimeRunning -> "⚪ 未启动监听" to "开启后零耗电旁听高德/百度导航定位，出发满 500m 自动记录"
-                phase == RideStateMachine.Phase.IDLE -> "🔵 顺风车待机中" to "正在静默旁听系统定位流 · 速度 >20km/h 且位移 >500m 自动建档"
-                phase == RideStateMachine.Phase.CANDIDATE -> "🟡 识别到出发移动 (${candidateM.toInt()}/500m)" to "正在缓冲起点坐标，满 500 米正式生成轨迹（买菜散步自动忽略）"
+                !runtimeRunning -> "⚪ 未启动监听" to "开启后零耗电旁听高德/百度导航定位，出发满 500m 且符合摩托速度特征自动记录"
+                phase == RideStateMachine.Phase.IDLE -> "🔵 顺风车待机中$spdLabel" to "静默旁听定位流 · 需同时满足位移 >=500m 与摩托巡航特征 (>28km/h)，自动过滤步行与单车"
+                phase == RideStateMachine.Phase.CANDIDATE -> "🟡 正在识别出行方式 (${candidateM.toInt()}/500m · 摩托特征 $candidateMotoHits/$requiredMotoHits)" to "已缓存出发起点$spdLabel · 通勤单车 (<28km/h) 将保持拦截不误建档"
                 phase == RideStateMachine.Phase.RECORDING -> "🟢 正在记录骑行 (${String.format("%.2f", liveKm)} km)" to "随手用系统相机拍照将自动钉在当前路线上"
                 else -> "⏸️ 驻车休整暂停 (${String.format("%.2f", liveKm)} km)" to "拧油门继续走自动恢复 · 连续静止满 40 分钟自动封存归档"
             }

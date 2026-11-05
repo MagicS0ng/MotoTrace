@@ -34,12 +34,37 @@ class MotoTraceDomainTest {
     }
 
     @Test
-    fun `sustained ride over 500m auto-starts and backfills origin points`() {
+    fun `commuter bicycle riding 2km at 18 to 22 kmh is NOT mistaken for motorcycle`() {
         val sm = RideStateMachine()
         val baseTs = 1_700_000_000_000L
 
-        // Step ~166m north per 15s (~11 m/s = ~40 km/h) -> crosses 500m on 4th fix (~555m)
-        sm.onLocationFix(RawFix(baseTs, 30.0000, 120.0000, 100.0, 11f, 6f))
+        // Simulate 40 fixes (10 minutes, ~3.3 km) on a commuter bike at 5.5 m/s (~19.8 km/h),
+        // even including a single brief downhill coast at 8.0 m/s (28.8 km/h) once!
+        for (i in 0 until 40) {
+            val speed = if (i == 12) 8.0f else 5.5f // only 1 spike >= 7.8 m/s (< required 3)
+            val action = sm.onLocationFix(
+                RawFix(
+                    timestampMs = baseTs + i * 15_000L,
+                    lat = 30.0000 + i * 0.00075, // ~83m per 15s
+                    lon = 120.0000,
+                    altitudeM = 50.0,
+                    speedMps = speed,
+                    accuracyM = 6f
+                )
+            )
+            assertFalse("Bicycle commute must never trigger StartRideWithBackfill at step $i",
+                action is StateMachineAction.StartRideWithBackfill)
+        }
+        assertNotEquals(RideStateMachine.Phase.RECORDING, sm.phase)
+    }
+
+    @Test
+    fun `sustained ride over 500m auto-starts and backfills slow residential gate origin`() {
+        val sm = RideStateMachine()
+        val baseTs = 1_700_000_000_000L
+
+        // Leave residential gate slowly at 5.0 m/s (~18 km/h), then accelerate onto road at 11 m/s (~40 km/h)
+        sm.onLocationFix(RawFix(baseTs, 30.0000, 120.0000, 100.0, 5.0f, 6f))
         sm.onLocationFix(RawFix(baseTs + 15_000L, 30.0015, 120.0000, 102.0, 11f, 6f))
         sm.onLocationFix(RawFix(baseTs + 30_000L, 30.0030, 120.0000, 105.0, 11f, 6f))
         val trigger = sm.onLocationFix(RawFix(baseTs + 45_000L, 30.0050, 120.0000, 108.0, 11f, 6f))
@@ -47,7 +72,7 @@ class MotoTraceDomainTest {
         assertTrue(trigger is StateMachineAction.StartRideWithBackfill)
         val backfilled = (trigger as StateMachineAction.StartRideWithBackfill).initialPoints
         assertEquals(4, backfilled.size)
-        // Origin point is preserved so the first 500m of the ride is never lost
+        // Slow residential gate origin (30.0000) is preserved!
         assertEquals(30.0000, backfilled.first().lat, 1e-6)
         assertEquals(30.0050, backfilled.last().lat, 1e-6)
         assertEquals(RideStateMachine.Phase.RECORDING, sm.phase)

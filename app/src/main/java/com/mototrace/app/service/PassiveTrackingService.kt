@@ -45,6 +45,9 @@ data class TrackingRuntimeState(
     val liveDistanceMeters: Double = 0.0,
     val liveMaxAltM: Double = 0.0,
     val candidateMeters: Double = 0.0,
+    val candidateMotoHits: Int = 0,
+    val requiredMotoHits: Int = 3,
+    val lastSpeedKmh: Float = 0f,
     val lastFixLat: Double? = null,
     val lastFixLon: Double? = null,
     val lastFixTimeMs: Long? = null
@@ -103,6 +106,8 @@ class PassiveTrackingService : Service() {
     private val stateMachine = RideStateMachine()
     private var locationManager: LocationManager? = null
     private var isListenerRegistered = false
+    private var registeredWithBoost = false
+    private var configWatchJob: Job? = null
     private var watchdogJob: Job? = null
     private var activeRideId: Long? = null
     private var lastMovementTimeMs: Long = 0L
@@ -125,6 +130,18 @@ class PassiveTrackingService : Service() {
         super.onCreate()
         createNotificationChannel()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val store = (application as? MotoTraceApp)?.mapConfigStore
+        if (store != null) {
+            configWatchJob = serviceScope.launch(Dispatchers.Main) {
+                store.config.collect { cfg ->
+                    if (isListenerRegistered && cfg.activeGpsBoost != registeredWithBoost) {
+                        runCatching { locationManager?.removeUpdates(passiveListener) }
+                        isListenerRegistered = false
+                        ensureLocationUpdatesRegistered()
+                    }
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -196,12 +213,13 @@ class PassiveTrackingService : Service() {
             if (boost && lm.allProviders.contains(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    5000L,
-                    12f,
+                    2500L,
+                    5f,
                     passiveListener,
                     Looper.getMainLooper()
                 )
             }
+            registeredWithBoost = boost
             isListenerRegistered = true
         } catch (_: Exception) {
             // Guard against restricted custom ROMs
@@ -291,6 +309,7 @@ class PassiveTrackingService : Service() {
                 is StateMachineAction.Ignore -> {
                     _runtimeState.value = _runtimeState.value.copy(
                         phase = stateMachine.phase,
+                        lastSpeedKmh = raw.speedMps * 3.6f,
                         lastFixLat = raw.lat,
                         lastFixLon = raw.lon,
                         lastFixTimeMs = raw.timestampMs
@@ -301,6 +320,9 @@ class PassiveTrackingService : Service() {
                     _runtimeState.value = _runtimeState.value.copy(
                         phase = stateMachine.phase,
                         candidateMeters = action.displacementMeters,
+                        candidateMotoHits = action.motoSpeedHits,
+                        requiredMotoHits = action.requiredMotoHits,
+                        lastSpeedKmh = raw.speedMps * 3.6f,
                         lastFixLat = raw.lat,
                         lastFixLon = raw.lon,
                         lastFixTimeMs = raw.timestampMs
@@ -529,8 +551,8 @@ class PassiveTrackingService : Service() {
         val altStr = if (st.liveMaxAltM > 0) " · 最高 ${st.liveMaxAltM.toInt()}m" else ""
 
         val (title, text) = when (st.phase) {
-            RideStateMachine.Phase.IDLE -> "🏍️ MotoTrace 顺风车待机中" to "零耗电监听导航 · 骑行满 500m 自动建档"
-            RideStateMachine.Phase.CANDIDATE -> "🏍️ 检测到出发移动..." to "缓冲起点中 (${st.candidateMeters.toInt()} / 500 m)"
+            RideStateMachine.Phase.IDLE -> "🏍️ MotoTrace 顺风车待机中" to "零耗电监听导航 · 识别摩托速度 (>28km/h) 且满 500m 自动建档"
+            RideStateMachine.Phase.CANDIDATE -> "🏍️ 正在识别出行方式..." to "位移 ${st.candidateMeters.toInt()}/500m · 摩托速度特征 ${st.candidateMotoHits}/${st.requiredMotoHits} (过滤单车/步行)"
             RideStateMachine.Phase.RECORDING -> "🟢 正在记录摩旅轨迹 ($kmStr)" to "随手拍原图将自动钉在路线上$altStr"
             RideStateMachine.Phase.PAUSED -> "⏸️ 驻车休整中 ($kmStr)" to "继续骑行自动恢复 · 满40分钟自动封存"
         }
