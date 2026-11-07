@@ -1,81 +1,84 @@
-# MotoTrace 🏍️
+# MotoTrace
 
 **Zero-Battery Passive Motorcycle Track & Photo Map Recorder for Android (Zero-GMS / Open Source / BYOK)**
 
-MotoTrace 是一个专为摩旅骑士设计的开源 Android 客户端（MVP）。它利用 Android 原生独有的 **`LocationManager.PASSIVE_PROVIDER`（被动定位监听）** 搭高德/百度地图导航的定位便车，在不额外唤醒 GPS 硬件（近乎 **0% 额外耗电**）的前提下，全自动完成**摩旅轨迹创建、暂停、恢复、结束**，并将旅途中随手拍摄的系统相册照片精准 **Pin 到轨迹地图对应位置** 上。
+MotoTrace 是一个专为摩旅骑士设计的开源 Android 客户端。它利用 Android 原生底层 **`LocationManager.PASSIVE_PROVIDER`（被动定位监听）** 搭导航软件的定位便车，在不额外唤醒 GPS 硬件（待机近乎 **0% 额外耗电**）的前提下，结合**可配置的头盔蓝牙辅助识别、无通知栏依赖的地图保活感知与 6 轴姿态频谱算法**，全自动完成**摩旅轨迹创建、暂停、恢复、归档**，并将旅途中随手拍摄的系统相册原图精准 **Pin 到轨迹地图对应弯道/垭口** 上。
 
 ---
 
-## ✨ 核心特性 (MVP)
+## 核心特性 (`v0.3.0`)
 
-### 1. 零额外耗电、零 GMS 依赖的 `PASSIVE` 定位引擎
-- 直接调用 Android 系统底层 `android.location.LocationManager.PASSIVE_PROVIDER`（+ `minUpdateDistanceMeters = 5f`），完全不依赖 Google Play Services（GMS），国行定制系统与无谷歌框架的备用导航手机均可原生运行。
-- 当你在骑行中打开高德地图、百度地图或车载投屏导航时，导航 App 请求的 `1 Hz` 高精度 GNSS 定位点会被系统内核直接零成本广播给 MotoTrace。
-- 过滤精度 `> 35m` 的基站噪点与 `> 85 m/s`（隧道出入口）的瞬移飞点，底层 Room 数据库**始终存储纯净硬件 `WGS-84` 坐标**。
+### 1. 四维可配置融合识别引擎（告别单车、汽车、高铁误触与低速漏录）
+手表或纯 GPS 测速算法极易把拥堵路段的低速摩托误判为自行车，或把汽车/高铁误判为摩托。MotoTrace 采用四层物理与上下文信号融合（辅助项均可在偏好设置中自由开关）：
+- **头盔蓝牙辅助识别（可配置）**：用户从系统已配对蓝牙列表中勾选自己的头盔耳机（如维迈通、Cardo、Sena 等；若误点车载蓝牙/手表/音箱等非耳机设备，自动弹出**「这台设备可能不是您的蓝牙耳机，是否确认？」**二次确认）。基于 `AudioManager.registerAudioDeviceCallback` 事件驱动（**0% 待机耗电**）：一旦连上选定头盔耳机，即便在市区 `17–25 km/h` 蠕行，位移满 **`200m`** 即可精准建档；停车摘盔关机后 **`8 分钟`** 自动提前归档！
+- **免通知栏地图保活感知（可配置）**：即便用户彻底关闭了高德/百度地图的通知栏权限并在后台运行，MotoTrace 仍能通过合规系统特征感知导航状态：
+  1. `AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` 导航专属播报音频流监听（零权限、事件驱动）；
+  2. `PASSIVE_PROVIDER` 硬件 `~1 Hz` 卫星定位保活脉冲节律检测（零权限）；
+  3. 可选 `UsageEvents.Event.FOREGROUND_SERVICE_START` 内核前台服务包名识别（支持高德、百度、腾讯、Google Maps、花瓣地图、OsmAnd、摩托邦）。
+- **6 轴 IMU 压弯倾角 + SHL 踏频滤波**：仅在疑似骑行窗口按需唤醒陀螺仪与加速度计，解算**两轮压弯倾角耦合度**（区分四轮汽车平转弯）、**`> 6.4 Hz` 车架高频路感**（区分高铁平滑轨道与手持刷手机乘客），以及参考开源交通模式识别数据集（SHL Dataset）的 **`0.5–2.5 Hz` 单车踩踏节律滤波**。
+- **轨道交通极速熔断与回溯清理**：对 `> 140 km/h` 高铁巡航直接拦截；即使列车从站台低速出站短暂触发缓冲或记录，加速突破阈值后也会立即**回溯销毁误触记录**，绝不污染摩旅路书。
 
-### 2. 全自动骑行生命周期状态机 (`RideStateMachine`)
-- **自动创建 & 起点回填**：速度 `>= 20 km/h`（`5.5 m/s`）时进入候选缓冲；净位移突破 **`500m`** 后正式建档并**自动回填前 `500m` 起点轨迹**（日常下楼散步、挪车不误触，同时不丢出发路口）。
-- **自动暂停 & 恢复**：加油、吃饭、服务区休息静止 `>= 3 分钟` 自动切入 `PAUSED`；重新起步（`>= 14.4 km/h` 或位移 `>= 60m`）自动无缝恢复记录。
-- **自动收尾**：到达酒店/营地静止满 **`40 分钟`** 自动结束归档，并触发全量相册扫描与地图聚焦。
-- **断流续接 & 一键合并**：前台服务采用 `START_STICKY` 自愈重启；若被极端省电策略误杀，`< 2 小时` 内重启自动续接未完结骑行，历史列表亦支持将相邻分段轨迹一键合并。
+### 2. 全屏黑曜石机能风（Obsidian Telemetry）空间地图交互
+- **100% 全屏沉浸画布**：内置 GPU 硬件加速暗夜机能路网着色器、明亮街景、高清卫星影像（国内免 Key 直连秒开）与 `BYOK` 自定义瓦片源（支持实时 `GCJ-02` 纠偏渲染，底层数据库始终保存纯净硬件 `WGS-84` 坐标）。
+- **极简悬浮 HUD 与两段式抽屉**：磨砂玻璃胶囊实时指示监测/蓝牙状态，等宽对齐数字（`tnum`）呈现里程、最高海拔与沿途实拍，历史路书卡片内嵌实拍缩略图画廊。
 
 ### 3. 随手拍相册自动 Pin 图 (`MediaStore` + 时间戳插值兜底)
-- 骑行中无需打开 MotoTrace 拍照——直接用系统原生相机、专业模式或运动相机导图即可。
-- 结合 `MediaStore.setRequireOriginal(uri)`（Android 10+ 合法读取未脱敏相机原图）与 `ExifInterface` 提取照片精确拍摄时间、经纬度及海拔。
-- **冷启动丢星兜底**：若抓拍瞬间相机尚未完成 GPS 锁星（无 EXIF 坐标），`PhotoGeoMatcher` 会根据拍摄时间戳在已记录的轨迹点序列上进行**二分查找 + 线性插值**，依然能把照片精准钉在当时的弯道或垭口上。
+- 骑行中无需打开 MotoTrace 拍照——直接用系统原生相机抓拍即可。
+- 结合 `MediaStore.setRequireOriginal(uri)`（Android 10+ 合法读取未脱敏原图）与 `ExifInterface` 提取照片精确拍摄时间、经纬度及海拔。
+- **冷启动丢星兜底**：若抓拍瞬间相机尚未完成 GPS 锁星（无 EXIF 坐标），`PhotoGeoMatcher` 会根据拍摄时间戳在轨迹点序列上进行**二分查找 + 线性插值**，依然能把照片精准钉在当时的弯道或山顶上。
 
-### 4. 零 API 成本 + BYOK（自带免费瓦片源）地图引擎
-- 基于纯 Java/Kotlin 开源离线地图引擎 `osmdroid`，无商业地图 SDK 封号或账单风险，内置本地瓦片缓存。
-- 开箱内置 **OpenStreetMap Standard** 与 **CyclOSM（等高线地形骑行图）**。
-- 支持自定义任意 `{z}/{x}/{y}` 免费瓦片模板（BYOK），并配备实时 **`GCJ-02`（火星坐标）动态偏移开关**：
-  - **天地图个人开发者免费 Key**（`WGS-84`，关闭 GCJ-02 开关）
-  - **MapTiler / Thunderforest 免费额度**（`WGS-84`，关闭 GCJ-02 开关）
-  - **国内高德 / 腾讯瓦片格式**（开启 GCJ-02 开关即可严丝合缝对齐轨迹与照片，不污染底层 `WGS-84` 原始数据）
-
-### 5. Android 8.0–15+ 全版本与国产定制 ROM 保活适配
-- 覆盖 `minSdk = 26`（Android 8.0）至 `targetSdk = 35`（Android 15+），适配 Android 14/15 `FOREGROUND_SERVICE_LOCATION` 规范与 Android 13+ `READ_MEDIA_IMAGES` / Android 14+ 部分照片授权降级提示。
-- 内置 **三星 One UI、小米 HyperOS/MIUI、vivo OriginOS、OPPO ColorOS、荣耀 MagicOS / 华为 HarmonyOS** 电池无限制白名单与自启动设置一键跳转引导。
-
-### 6. 100% 数据主权与多格式导出
-- **GPX 1.1 标准轨迹导出**：兼容佳明（Garmin）、两步路、行者、Google Earth 等全部户外软件。
-- **Hugo 博客 JSON 导出**：一键生成与个人独立摩旅地图页面直通的结构化轨迹 + 照片元数据 JSON。
+### 4. Android 8.0–15+ 全版本保活与 100% 数据主权
+- 覆盖 `minSdk = 26`（Android 8.0）至 `targetSdk = 35`（Android 15+），内置**三星 One UI、小米 HyperOS、vivo OriginOS、OPPO ColorOS、荣耀 MagicOS / 华为 HarmonyOS** 电池无限制白名单向导。
+- 支持一键导出 **GPX 1.1 标准轨迹**（兼容佳明、两步路、行者、Google Earth）与 **Hugo 独立博客地图 JSON**。
 
 ---
 
-## 📂 项目架构
+## Roadmap（后期规划）
+
+- [ ] **摩旅 BGM 时空胶囊（Ride Soundtrack）**：
+  骑行途中无需录制任何原始音频（零体积膨胀、零版权负担），通过系统媒体会话元数据（`MediaSession` / 蓝牙 `AVRCP` 曲目信息）静默记录当时耳机里正在播放的 **`歌名 + 歌手 + 播放时间戳 + 途经经纬度与海拔`**。未来回顾某段国道或垭口轨迹、点开沿途照片时，卡片同步浮现*「途经折多山垭口 (4298m) · 正在听：xxx」*，支持按路线一键生成专属摩旅歌单并随 Hugo 博客 JSON 一起导出。
+- [ ] **压弯倾角与海拔速度热力轨迹染色**：支持在地图上按实时海拔梯度或弯道速度切换轨迹渐变色带。
+- [ ] **运动相机（Insta360 / DJI Action）导图时间轴对齐**：针对相机快慢几分钟的系统时钟偏差提供一键时间轴微调重匹配。
+
+---
+
+## 项目架构
 
 ```text
 MotoTrace/
 ├── app/src/main/java/com/mototrace/app/
-│   ├── MotoTraceApp.kt                 # Application & Osmdroid 离线缓存初始化
-│   ├── MainActivity.kt                 # 主界面：轨迹地图、底部抽屉、合并/导出与权限流
+│   ├── MotoTraceApp.kt                     # Application、蓝牙与导航保活监听器初始化
+│   ├── MainActivity.kt                     # 全屏空间地图 HUD 与两段式路书抽屉
 │   ├── compat/
-│   │   ├── PermissionCompatHelper.kt   # Android 8.0 - 15+ 分级运行时权限兼容
-│   │   └── RomKeepAliveHelper.kt       # 各大国产定制 ROM / One UI 省电白名单跳转器
+│   │   ├── BluetoothHeadsetHelper.kt       # 可配置头盔蓝牙选择、非耳机设备提醒与 0% 耗电连接监听
+│   │   ├── NavigationKeepAliveDetector.kt  # 免通知栏地图语音流 / 1Hz GNSS / 内核前台服务感知
+│   │   ├── PermissionCompatHelper.kt       # Android 8.0 - 15+ 分级运行时权限兼容
+│   │   └── RomKeepAliveHelper.kt           # One UI / 国产定制 ROM 省电白名单向导
 │   ├── data/
-│   │   ├── MapConfigStore.kt           # 预设底图 / BYOK 瓦片 URL / GCJ-02 开关配置
-│   │   ├── MediaStorePhotoScanner.kt   # MediaStore + setRequireOriginal + EXIF 扫描器
-│   │   ├── RideExporter.kt             # GPX 1.1 & Hugo Blog JSON 导出器
-│   │   └── db/                         # Room 数据库 (rides, track_points, ride_photos)
+│   │   ├── MapConfigStore.kt               # 底图预设、BYOK 瓦片、蓝牙与导航感知开关存储
+│   │   ├── MediaStorePhotoScanner.kt       # MediaStore + setRequireOriginal + EXIF 原图扫描器
+│   │   ├── RideExporter.kt                 # GPX 1.1 & Hugo Blog JSON 导出器
+│   │   └── db/                             # Room 数据库 (rides, track_points, ride_photos)
 │   ├── domain/
-│   │   ├── RideStateMachine.kt         # 纯函数式自动建档/暂停/恢复/结束状态机
-│   │   └── PhotoGeoMatcher.kt          # EXIF 坐标绑定 + 轨迹时间戳线性插值算法
+│   │   ├── MotoSensorAnalyzer.kt           # 6 轴 IMU 压弯倾角、车架震动频谱与 SHL 单车踏频滤波
+│   │   ├── RideStateMachine.kt             # 多源置信度融合自动建档/暂停/恢复/回溯纠错状态机
+│   │   └── PhotoGeoMatcher.kt              # EXIF 坐标绑定 + 轨迹时间戳二分线性插值算法
 │   ├── service/
-│   │   └── PassiveTrackingService.kt   # 零 GMS PASSIVE 前台服务 & MediaStore 观察者
+│   │   └── PassiveTrackingService.kt       # 零 GMS PASSIVE 前台服务与动态传感器占空比调度
 │   ├── ui/
-│   │   ├── MotoMapView.kt              # 轨迹线、起终点与圆角照片聚合气泡渲染
-│   │   ├── PhotoLightboxDialog.kt      # 全屏左右滑动照片预览 Lightbox
-│   │   ├── SettingsSheet.kt            # BYOK 地图源配置与 ROM 保活向导面板
-│   │   └── MainViewModel.kt            # 响应式 UI 状态流管理
+│   │   ├── MotoMapView.kt                  # GPU 暗夜着色瓦片、琥珀轨迹光晕与实拍聚合画框
+│   │   ├── PhotoLightboxDialog.kt          # 全屏照片预览与一键地图定位 Lightbox
+│   │   ├── SettingsSheet.kt                # 底图切换、头盔蓝牙勾选、导航保活与后台保活面板
+│   │   └── MainViewModel.kt                # 响应式 UI 状态流管理
 │   └── util/
-│       └── CoordTransform.kt           # Haversine 球面距离与 WGS-84 -> GCJ-02 转换
+│       └── CoordTransform.kt               # Haversine 球面距离与 WGS-84 -> GCJ-02 转换
 └── app/src/test/java/com/mototrace/app/
-    └── MotoTraceDomainTest.kt          # 状态机、照片插值与坐标纠偏单元测试
+    └── MotoTraceDomainTest.kt              # 多模态状态机、蓝牙辅助、踏频滤波与照片插值单元测试
 ```
 
 ---
 
-## 🚀 本地构建与运行
+## 本地构建与运行
 
 ### 环境要求
 - **Android Studio Ladybug (2024.2+)** 或更高版本（内置 JDK 17 / JDK 21）
@@ -86,30 +89,15 @@ MotoTrace/
 ```bash
 cd ~/MotoTrace
 
-# 运行核心状态机与照片插值单元测试 + 构建 Debug 安装包
+# 运行全部领域单元测试 + 构建 Debug 安装包
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
 构建产物位于：
 `app/build/outputs/apk/debug/app-debug.apk`
 
-如已连接开启 USB 调试的安卓手机，可直接安装：
-
-```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
 ---
 
-## 🛡️ 骑行前推荐设置（一次性）
-
-1. **开启被动守护开关**：进入 MotoTrace 点击右上角/状态栏开启「被动守护」。
-2. **定位与相册权限**：授予精确位置（建议「始终允许」）、通知权限、相册读取权限及「读取照片位置信息（`ACCESS_MEDIA_LOCATION`）」。
-3. **电池无限制（防杀后台）**：在设置面板点击「一键申请忽略电池优化」，并按机型提示将 MotoTrace 设为后台「无限制」（One UI / HyperOS / OriginOS / ColorOS 等）。
-4. **正常使用高德/百度导航出发**：骑行超过 `500m` 自动建档，途中直接用系统相机随手拍照，停车休息满 `40 分钟` 自动归档成册！
-
----
-
-## 📄 开源协议
+## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源。欢迎摩友提交 Issue 与 Pull Request！

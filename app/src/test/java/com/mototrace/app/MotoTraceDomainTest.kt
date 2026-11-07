@@ -1,11 +1,13 @@
 package com.mototrace.app
 
+import com.mototrace.app.compat.BluetoothHeadsetHelper
 import com.mototrace.app.data.db.TrackPointEntity
 import com.mototrace.app.domain.DetectedTransport
 import com.mototrace.app.domain.MotoDynamicsEvaluator
 import com.mototrace.app.domain.MotoWindowSample
 import com.mototrace.app.domain.PhotoGeoMatcher
 import com.mototrace.app.domain.RawFix
+import com.mototrace.app.domain.RideContextSignals
 import com.mototrace.app.domain.RideStateMachine
 import com.mototrace.app.domain.ScannedMediaPhoto
 import com.mototrace.app.domain.StateMachineAction
@@ -241,5 +243,105 @@ class MotoTraceDomainTest {
         val (tokyoLat, tokyoLon) = CoordTransform.wgs84ToGcj02(35.6762, 139.6503)
         assertEquals(35.6762, tokyoLat, 1e-9)
         assertEquals(139.6503, tokyoLon, 1e-9)
+    }
+
+    @Test
+    fun `bluetooth device heuristic distinguishes helmet headsets from cars watches and speakers`() {
+        assertTrue(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("VIMOTO V9S", null))
+        assertTrue(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("Cardo Packtalk Edge", null))
+        assertTrue(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("Sena 50S", null))
+        assertTrue(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("Galaxy Buds3 Pro", null))
+        assertTrue(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("我的头盔 VIMOTO V8S", null))
+
+        // Non-headsets must return false so UI pops "这台设备可能不是您的蓝牙耳机，是否确认？"
+        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("BMW 325Li", null))
+        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("BYD Auto Audio", null))
+        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("Galaxy Watch7", null))
+        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("Xiaomi Smart Band 8", null))
+        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("客厅电视", null))
+        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("JBL Soundbar", null))
+    }
+
+    @Test
+    fun `selected helmet bluetooth fast-tracks slow congested motorcycle ride and finishes 8 min after power off`() {
+        val sm = RideStateMachine()
+        val t0 = 1_700_000_000_000L
+        val btConnected = RideContextSignals(
+            isSelectedHeadsetConnected = true,
+            connectedHeadsetName = "VIMOTO V9S"
+        )
+
+        // Congested urban traffic at only 19 km/h (5.3 m/s) — without helmet BT a watch/phone cannot distinguish this from a bike!
+        // With selected helmet BT connected, >= 200m displacement cleanly starts recording and backfills origin.
+        sm.onLocationFix(RawFix(t0, 30.0000, 120.0000, 50.0, 5.3f, 6f), contextSignals = btConnected)
+        sm.onLocationFix(RawFix(t0 + 20_000L, 30.0010, 120.0000, 50.0, 5.3f, 6f), contextSignals = btConnected)
+        val startAction = sm.onLocationFix(
+            RawFix(t0 + 40_000L, 30.0021, 120.0000, 50.0, 5.3f, 6f), // ~233m net displacement
+            contextSignals = btConnected
+        )
+        assertTrue(startAction is StateMachineAction.StartRideWithBackfill)
+        assertEquals(RideStateMachine.Phase.RECORDING, sm.phase)
+
+        // Park bike at tPark and power off helmet headset 20s later
+        val tPark = t0 + 60_000L
+        sm.onLocationFix(RawFix(tPark, 30.0030, 120.0000, 50.0, 5.3f, 6f), contextSignals = btConnected)
+
+        val btPoweredOff = RideContextSignals(
+            isSelectedHeadsetConnected = false,
+            connectedHeadsetName = null,
+            lastHeadsetDisconnectedAtMs = tPark + 20_000L
+        )
+
+        // Stationary for 3.5 min -> enters PAUSED
+        val pauseAction = sm.onLocationFix(
+            RawFix(tPark + 210_000L, 30.00301, 120.00001, 50.0, 0f, 6f),
+            contextSignals = btPoweredOff
+        )
+        assertTrue(pauseAction is StateMachineAction.EnterPaused)
+        assertEquals(RideStateMachine.Phase.PAUSED, sm.phase)
+
+        // Stationary for 8.5 min with helmet powered off -> auto-finishes immediately without waiting 40 min!
+        val earlyFinish = sm.onLocationFix(
+            RawFix(tPark + 9 * 60_000L, 30.00302, 120.00002, 50.0, 0f, 6f),
+            contextSignals = btPoweredOff
+        )
+        assertTrue(earlyFinish is StateMachineAction.AutoFinishRide)
+        assertEquals(RideStateMachine.Phase.IDLE, sm.phase)
+    }
+
+    @Test
+    fun `high speed rail is still blocked even when user wears selected bluetooth earbuds`() {
+        val sm = RideStateMachine()
+        val btConnected = RideContextSignals(
+            isSelectedHeadsetConnected = true,
+            connectedHeadsetName = "Galaxy Buds3 Pro"
+        )
+        val action = sm.onLocationFix(
+            RawFix(1_700_000_000_000L, 31.0, 121.0, 15.0, 55.0f, 10f), // 198 km/h
+            contextSignals = btConnected
+        )
+        assertTrue(action is StateMachineAction.RejectedNonMoto)
+        assertEquals(DetectedTransport.HIGH_SPEED_RAIL, (action as StateMachineAction.RejectedNonMoto).detected)
+    }
+
+    @Test
+    fun `SHL bicycle pedaling cadence signature is actively rejected as LOW_SPEED`() {
+        val baseTs = 1_700_000_000_000L
+        val bikeWindows = (0 until 6).map { idx ->
+            MotoWindowSample(
+                timestampMs = baseTs + idx * 2_000L,
+                speedMps = 6.2f,          // ~22.3 km/h fast cycling
+                hfVibRms = 0.34f,         // weak >6.4Hz engine harmonics
+                cadenceBandRms = 1.55f,   // strong ~1.2Hz rhythmic leg pedaling bounce
+                yawMeanRad = 0.04f,
+                tiltRmsRad = 0.09f,
+                gravityDriftDeg = 3.0f,
+                screenInteractive = false,
+                hasGyro = true
+            )
+        }
+        val verdict = MotoDynamicsEvaluator.evaluate(bikeWindows, hasSensorHardware = true)
+        assertEquals(DetectedTransport.LOW_SPEED, verdict.transport)
+        assertTrue(verdict.motoConfidence <= 0.12f)
     }
 }

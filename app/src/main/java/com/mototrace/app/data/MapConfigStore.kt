@@ -67,7 +67,10 @@ data class MapTileConfig(
     val presetId: String = BuiltinMapPreset.CN_DARK_TELEMETRY.id,
     val customUrlTemplate: String = "",
     val useGcj02Offset: Boolean = true,
-    val activeGpsBoost: Boolean = false
+    val activeGpsBoost: Boolean = false,
+    val enableBluetoothAssist: Boolean = true,
+    val selectedHeadsetKeys: Set<String> = emptySet(),
+    val enableNavKeepAliveAssist: Boolean = true
 ) {
     val activePreset: BuiltinMapPreset
         get() = BuiltinMapPreset.entries.firstOrNull { it.id == presetId }
@@ -107,14 +110,16 @@ class MapConfigStore(context: Context) {
     val config: StateFlow<MapTileConfig> = _config.asStateFlow()
 
     private fun load(): MapTileConfig {
-        // Migrate v1 default ("cn_road" if never customized) smoothly or honor saved choice
         val savedPreset = prefs.getString("preset_id_v2", null)
             ?: BuiltinMapPreset.CN_DARK_TELEMETRY.id
         return MapTileConfig(
             presetId = savedPreset,
             customUrlTemplate = prefs.getString("custom_url", "") ?: "",
             useGcj02Offset = prefs.getBoolean("use_gcj02", true),
-            activeGpsBoost = prefs.getBoolean("active_gps_boost", false)
+            activeGpsBoost = prefs.getBoolean("active_gps_boost", false),
+            enableBluetoothAssist = prefs.getBoolean("enable_bt_assist", true),
+            selectedHeadsetKeys = prefs.getStringSet("selected_headset_keys", emptySet())?.toSet().orEmpty(),
+            enableNavKeepAliveAssist = prefs.getBoolean("enable_nav_keepalive_assist", true)
         )
     }
 
@@ -124,6 +129,9 @@ class MapConfigStore(context: Context) {
             .putString("custom_url", newConfig.customUrlTemplate.trim())
             .putBoolean("use_gcj02", newConfig.useGcj02Offset)
             .putBoolean("active_gps_boost", newConfig.activeGpsBoost)
+            .putBoolean("enable_bt_assist", newConfig.enableBluetoothAssist)
+            .putStringSet("selected_headset_keys", newConfig.selectedHeadsetKeys)
+            .putBoolean("enable_nav_keepalive_assist", newConfig.enableNavKeepAliveAssist)
             .apply()
         _config.value = newConfig
     }

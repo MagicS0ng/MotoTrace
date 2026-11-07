@@ -11,6 +11,18 @@ data class RawFix(
     val accuracyM: Float
 )
 
+data class RideContextSignals(
+    val isSelectedHeadsetConnected: Boolean = false,
+    val connectedHeadsetName: String? = null,
+    val lastHeadsetDisconnectedAtMs: Long = 0L,
+    val isNavKeepAliveActive: Boolean = false,
+    val isConfirmedMapAppRunning: Boolean = false
+) {
+    companion object {
+        val NONE = RideContextSignals()
+    }
+}
+
 sealed interface StateMachineAction {
     data object Ignore : StateMachineAction
     data class RejectedNonMoto(val detected: DetectedTransport, val speedKmh: Float) : StateMachineAction
@@ -30,24 +42,26 @@ sealed interface StateMachineAction {
 }
 
 /**
- * Multi-modal Motorcycle Ride Lifecycle State Machine:
- * Combines GNSS kinematics with 6-axis IMU dynamics (lean-turn coupling + >6.4Hz fork/engine vibration)
- * to cleanly reject:
- * - Walking & commuter bicycles (< 28 km/h)
- * - Cars, taxis, & buses (flat non-leaning turns + damped suspension / handheld screen usage)
- * - High-speed rail & intercity trains (> 140 km/h speed ceiling + ultra-smooth rail vibration + retroactive abort)
+ * Multi-Source Confidence Fusion State Machine:
+ * Fuses user-configurable signals:
+ * 1. Selected Bluetooth Headset connection (boosts slow-speed motorcycle accuracy & enables 8-min disconnect finish).
+ * 2. Notification-free Navigation Keep-Alive (navigation voice stream / 1Hz GNSS lock / Map FGS).
+ * 3. 6-Axis IMU Dynamics (banked lean coupling + >6.4Hz road harmonics + SHL pedaling cadence filter).
+ * 4. GNSS Kinematics (origin backfill + High-Speed Rail >140 km/h ceiling & retroactive station abort).
  */
 class RideStateMachine(
     private val maxAccuracyMeters: Float = 35f,
     private val startSpeedThresholdMps: Float = 4.5f,          // ~16.2 km/h -> capture departure gate origin
-    private val motoConfirmSpeedMps: Float = 7.8f,             // ~28.1 km/h -> lower bound of moto cruise
+    private val motoConfirmSpeedMps: Float = 7.8f,             // ~28.1 km/h -> standard moto speed lower bound
     private val maxMotoSpeedMps: Float = 38.9f,                // ~140.0 km/h -> upper ceiling vs High-Speed Rail
     private val minMotoConfirmFixes: Int = 3,                  // >= 3 distinct fixes in [28.1, 140] km/h
-    private val startDisplacementMeters: Double = 550.0,       // 550m net displacement buffer
-    private val candidateExpireMs: Long = 8 * 60_000L,         // 8 min sliding candidate buffer
-    private val pauseTriggerDurationMs: Long = 3 * 60_000L,    // 3 min stationary -> PAUSED
-    private val resumeSpeedThresholdMps: Float = 4.0f,         // ~14.4 km/h -> RESUME
-    private val autoFinishDurationMs: Long = 40 * 60_000L,     // 40 min stationary -> FINISHED
+    private val startDisplacementMeters: Double = 550.0,       // Standard 550m displacement buffer
+    private val headsetFastDisplacementMeters: Double = 200.0, // 200m fast-track when selected helmet BT connected!
+    private val candidateExpireMs: Long = 8 * 60_000L,
+    private val pauseTriggerDurationMs: Long = 3 * 60_000L,
+    private val resumeSpeedThresholdMps: Float = 4.0f,
+    private val autoFinishDurationMs: Long = 40 * 60_000L,
+    private val headsetOffFinishDurationMs: Long = 8 * 60_000L, // 8 min finish after helmet BT powered off
     private val minPointSpacingMeters: Double = 8.0
 ) {
     enum class Phase { IDLE, CANDIDATE, RECORDING, PAUSED }
@@ -105,13 +119,13 @@ class RideStateMachine(
 
     fun onLocationFix(
         raw: RawFix,
-        sensorVerdict: MotoSensorVerdict = MotoSensorVerdict.UNAVAILABLE
+        sensorVerdict: MotoSensorVerdict = MotoSensorVerdict.UNAVAILABLE,
+        contextSignals: RideContextSignals = RideContextSignals.NONE
     ): StateMachineAction {
         if (raw.accuracyM > maxAccuracyMeters || raw.lat.isNaN() || raw.lon.isNaN()) {
             return StateMachineAction.Ignore
         }
 
-        // Derive effective speed if provider omitted Doppler speed (0f)
         val prev = lastAcceptedFix ?: candidateBuffer.lastOrNull()
         val effectiveSpeed = if (raw.speedMps > 0.2f) {
             raw.speedMps
@@ -123,7 +137,6 @@ class RideStateMachine(
             0f
         }
 
-        // Reject impossible GPS glitch spikes (> 115 m/s = 414 km/h, faster than commercial HSR)
         if (prev != null && raw.timestampMs > prev.timestampMs) {
             val dtSec = (raw.timestampMs - prev.timestampMs) / 1000.0
             val dist = CoordTransform.haversineMeters(prev.lat, prev.lon, raw.lat, raw.lon)
@@ -133,10 +146,12 @@ class RideStateMachine(
         }
 
         val fix = raw.copy(speedMps = effectiveSpeed)
+        val headsetActive = contextSignals.isSelectedHeadsetConnected
+        val navActive = contextSignals.isNavKeepAliveActive
 
         return when (phase) {
             Phase.IDLE -> {
-                if (fix.timestampMs < cooldownUntilMs) {
+                if (!headsetActive && fix.timestampMs < cooldownUntilMs) {
                     return StateMachineAction.RejectedNonMoto(lastRejectedType, fix.speedMps * 3.6f)
                 }
                 if (fix.speedMps >= maxMotoSpeedMps) {
@@ -149,7 +164,8 @@ class RideStateMachine(
                     candidateBuffer.clear()
                     candidateBuffer.add(fix)
                     val hits = if (fix.speedMps in motoConfirmSpeedMps..maxMotoSpeedMps) 1 else 0
-                    StateMachineAction.BufferingCandidate(1, 0.0, hits, minMotoConfirmFixes, sensorVerdict.motoConfidence)
+                    val fusedConf = computeFusedConfidence(sensorVerdict, contextSignals)
+                    StateMachineAction.BufferingCandidate(1, 0.0, hits, minMotoConfirmFixes, fusedConf)
                 } else {
                     StateMachineAction.Ignore
                 }
@@ -166,26 +182,32 @@ class RideStateMachine(
                     return StateMachineAction.Ignore
                 }
 
-                // 1. Immediate High-Speed Rail / Train rejection (> 140 km/h)
+                // 1. High-Speed Rail ceiling (> 140 km/h) ALWAYS blocks even if wearing earbuds
                 if (fix.speedMps >= maxMotoSpeedMps && fix.accuracyM <= 28f) {
                     triggerRejectionCooldown(fix.timestampMs, DetectedTransport.HIGH_SPEED_RAIL, 180_000L)
                     return StateMachineAction.RejectedNonMoto(DetectedTransport.HIGH_SPEED_RAIL, fix.speedMps * 3.6f)
                 }
 
-                // 2. 6-Axis IMU Car / Bus / Passenger / Rail rejection
+                // 2. IMU rejection: High-Speed Rail ALWAYS blocks; Car/Pedaling/Passenger blocks when no helmet BT
                 if (sensorVerdict.hasSensorHardware) {
-                    when {
-                        sensorVerdict.transport == DetectedTransport.HIGH_SPEED_RAIL && sensorVerdict.evaluatedWindows >= 4 -> {
-                            triggerRejectionCooldown(fix.timestampMs, DetectedTransport.HIGH_SPEED_RAIL, 180_000L)
-                            return StateMachineAction.RejectedNonMoto(DetectedTransport.HIGH_SPEED_RAIL, fix.speedMps * 3.6f)
-                        }
-                        sensorVerdict.transport == DetectedTransport.CAR_OR_BUS && sensorVerdict.evaluatedWindows >= 6 -> {
-                            triggerRejectionCooldown(fix.timestampMs, DetectedTransport.CAR_OR_BUS, 75_000L)
-                            return StateMachineAction.RejectedNonMoto(DetectedTransport.CAR_OR_BUS, fix.speedMps * 3.6f)
-                        }
-                        sensorVerdict.transport == DetectedTransport.HANDHELD_PASSENGER && sensorVerdict.evaluatedWindows >= 6 -> {
-                            triggerRejectionCooldown(fix.timestampMs, DetectedTransport.HANDHELD_PASSENGER, 60_000L)
-                            return StateMachineAction.RejectedNonMoto(DetectedTransport.HANDHELD_PASSENGER, fix.speedMps * 3.6f)
+                    if (sensorVerdict.transport == DetectedTransport.HIGH_SPEED_RAIL && sensorVerdict.evaluatedWindows >= 4) {
+                        triggerRejectionCooldown(fix.timestampMs, DetectedTransport.HIGH_SPEED_RAIL, 180_000L)
+                        return StateMachineAction.RejectedNonMoto(DetectedTransport.HIGH_SPEED_RAIL, fix.speedMps * 3.6f)
+                    }
+                    if (!headsetActive) {
+                        when {
+                            sensorVerdict.transport == DetectedTransport.LOW_SPEED && sensorVerdict.evaluatedWindows >= 5 -> {
+                                triggerRejectionCooldown(fix.timestampMs, DetectedTransport.LOW_SPEED, 45_000L)
+                                return StateMachineAction.RejectedNonMoto(DetectedTransport.LOW_SPEED, fix.speedMps * 3.6f)
+                            }
+                            sensorVerdict.transport == DetectedTransport.CAR_OR_BUS && sensorVerdict.evaluatedWindows >= 6 -> {
+                                triggerRejectionCooldown(fix.timestampMs, DetectedTransport.CAR_OR_BUS, 75_000L)
+                                return StateMachineAction.RejectedNonMoto(DetectedTransport.CAR_OR_BUS, fix.speedMps * 3.6f)
+                            }
+                            sensorVerdict.transport == DetectedTransport.HANDHELD_PASSENGER && sensorVerdict.evaluatedWindows >= 6 -> {
+                                triggerRejectionCooldown(fix.timestampMs, DetectedTransport.HANDHELD_PASSENGER, 60_000L)
+                                return StateMachineAction.RejectedNonMoto(DetectedTransport.HANDHELD_PASSENGER, fix.speedMps * 3.6f)
+                            }
                         }
                     }
                 }
@@ -195,7 +217,6 @@ class RideStateMachine(
                     candidateBuffer.add(fix)
                 }
 
-                // Sliding window pruning for slow non-motorized prefix (bicycle / walking)
                 while (candidateBuffer.size > 1 &&
                     fix.timestampMs - candidateBuffer.first().timestampMs > candidateExpireMs &&
                     candidateBuffer.first().speedMps < motoConfirmSpeedMps
@@ -206,14 +227,35 @@ class RideStateMachine(
                 val origin = candidateBuffer.first()
                 val netDisplacement = CoordTransform.haversineMeters(origin.lat, origin.lon, fix.lat, fix.lon)
                 val motoHits = candidateBuffer.count { it.speedMps in motoConfirmSpeedMps..maxMotoSpeedMps }
+                val fusedConfidence = computeFusedConfidence(sensorVerdict, contextSignals)
 
-                val imuConfirmed = if (sensorVerdict.hasSensorHardware) {
-                    sensorVerdict.transport == DetectedTransport.MOTORCYCLE
+                val readyToStart = if (headsetActive) {
+                    // User's selected helmet headset is connected -> captures even slow 17-25 km/h congested rides!
+                    val obviousFourWheelCar = sensorVerdict.hasSensorHardware &&
+                        sensorVerdict.flatCarTurns >= 3 &&
+                        sensorVerdict.bankedMotoTurns == 0 &&
+                        sensorVerdict.medianHfVibration < 0.30f
+                    val notObviousTrainOrCar = !sensorVerdict.hasSensorHardware ||
+                        (sensorVerdict.transport != DetectedTransport.HIGH_SPEED_RAIL &&
+                            sensorVerdict.transport != DetectedTransport.HANDHELD_PASSENGER &&
+                            !obviousFourWheelCar)
+                    netDisplacement >= headsetFastDisplacementMeters &&
+                        candidateBuffer.size >= 2 &&
+                        notObviousTrainOrCar
                 } else {
-                    true
+                    val reqDist = if (navActive) 380.0 else startDisplacementMeters
+                    val imuPass = if (sensorVerdict.hasSensorHardware) {
+                        fusedConfidence >= 0.62f &&
+                            sensorVerdict.transport != DetectedTransport.CAR_OR_BUS &&
+                            sensorVerdict.transport != DetectedTransport.HANDHELD_PASSENGER &&
+                            sensorVerdict.transport != DetectedTransport.LOW_SPEED
+                    } else {
+                        true
+                    }
+                    netDisplacement >= reqDist && motoHits >= minMotoConfirmFixes && imuPass
                 }
 
-                if (netDisplacement >= startDisplacementMeters && motoHits >= minMotoConfirmFixes && imuConfirmed) {
+                if (readyToStart) {
                     val backfilled = candidateBuffer.toList()
                     candidateBuffer.clear()
                     phase = Phase.RECORDING
@@ -232,18 +274,16 @@ class RideStateMachine(
                         displacementMeters = netDisplacement,
                         motoSpeedHits = motoHits,
                         requiredMotoHits = minMotoConfirmFixes,
-                        motoConfidence = sensorVerdict.motoConfidence
+                        motoConfidence = fusedConfidence
                     )
                 }
             }
 
             Phase.RECORDING -> {
-                // Retroactive False-Positive Guard (e.g. High-Speed Train accelerating out of station
-                // or smooth highway car detected in the first 8 minutes of an auto-started ride)
                 if (!isManuallyStarted) {
-                    if (fix.speedMps >= 40.3f && fix.accuracyM <= 28f) { // >= 145 km/h
+                    if (fix.speedMps >= 40.3f && fix.accuracyM <= 28f) {
                         overSpeedRailHits++
-                        if (overSpeedRailHits >= 3 || fix.speedMps >= 45.8f) { // 3x >145 km/h or 1x >165 km/h
+                        if (overSpeedRailHits >= 3 || fix.speedMps >= 45.8f) {
                             triggerRejectionCooldown(fix.timestampMs, DetectedTransport.HIGH_SPEED_RAIL, 240_000L)
                             return StateMachineAction.AbortFalsePositiveRide(DetectedTransport.HIGH_SPEED_RAIL)
                         }
@@ -259,7 +299,8 @@ class RideStateMachine(
                             triggerRejectionCooldown(fix.timestampMs, DetectedTransport.HIGH_SPEED_RAIL, 240_000L)
                             return StateMachineAction.AbortFalsePositiveRide(DetectedTransport.HIGH_SPEED_RAIL)
                         }
-                        if (sensorVerdict.evaluatedWindows >= 12 &&
+                        if (!headsetActive &&
+                            sensorVerdict.evaluatedWindows >= 12 &&
                             sensorVerdict.flatCarTurns >= 4 &&
                             sensorVerdict.bankedMotoTurns == 0 &&
                             sensorVerdict.medianHfVibration < 0.34f
@@ -315,14 +356,34 @@ class RideStateMachine(
                     lastAcceptedFix = fix
                     stationaryAnchorFix = fix
                     StateMachineAction.ResumeAndAppend(fix, delta)
-                } else if (anchor != null && fix.timestampMs - anchor.timestampMs >= autoFinishDurationMs) {
-                    resetToIdle()
-                    StateMachineAction.AutoFinishRide(fix.timestampMs)
+                } else if (anchor != null) {
+                    val idleDuration = fix.timestampMs - anchor.timestampMs
+                    val headsetTurnedOff = contextSignals.lastHeadsetDisconnectedAtMs > 0L &&
+                        !contextSignals.isSelectedHeadsetConnected &&
+                        contextSignals.lastHeadsetDisconnectedAtMs >= (anchor.timestampMs - 90_000L)
+                    val timeout = if (headsetTurnedOff) headsetOffFinishDurationMs else autoFinishDurationMs
+                    if (idleDuration >= timeout) {
+                        resetToIdle()
+                        StateMachineAction.AutoFinishRide(fix.timestampMs)
+                    } else {
+                        StateMachineAction.Ignore
+                    }
                 } else {
                     StateMachineAction.Ignore
                 }
             }
         }
+    }
+
+    private fun computeFusedConfidence(
+        verdict: MotoSensorVerdict,
+        ctx: RideContextSignals
+    ): Float {
+        var c = verdict.motoConfidence
+        if (ctx.isSelectedHeadsetConnected) c += 0.45f
+        if (ctx.isConfirmedMapAppRunning) c += 0.14f
+        else if (ctx.isNavKeepAliveActive) c += 0.08f
+        return c.coerceIn(0f, 1f)
     }
 
     private fun triggerRejectionCooldown(nowMs: Long, type: DetectedTransport, durationMs: Long) {

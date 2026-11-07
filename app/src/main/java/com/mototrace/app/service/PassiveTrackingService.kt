@@ -30,6 +30,7 @@ import com.mototrace.app.data.db.TrackPointEntity
 import com.mototrace.app.domain.DetectedTransport
 import com.mototrace.app.domain.MotoHardwareSensorMonitor
 import com.mototrace.app.domain.RawFix
+import com.mototrace.app.domain.RideContextSignals
 import com.mototrace.app.domain.RideStateMachine
 import com.mototrace.app.domain.StateMachineAction
 import com.mototrace.app.util.CoordTransform
@@ -50,6 +51,9 @@ data class TrackingRuntimeState(
     val liveMaxAltM: Double = 0.0,
     val candidateMeters: Double = 0.0,
     val motoConfidence: Float = 0f,
+    val isSelectedHeadsetConnected: Boolean = false,
+    val connectedHeadsetName: String? = null,
+    val isNavKeepAliveActive: Boolean = false,
     val lastRejectedTransport: DetectedTransport = DetectedTransport.UNKNOWN,
     val lastRejectedAtMs: Long = 0L,
     val lastSpeedKmh: Float = 0f,
@@ -58,12 +62,6 @@ data class TrackingRuntimeState(
     val lastFixTimeMs: Long? = null
 )
 
-/**
- * Zero-GMS Foreground Service combining:
- * 1. Native AOSP LocationManager.PASSIVE_PROVIDER (~0% idle battery drain).
- * 2. Duty-cycled 6-axis IMU MotoHardwareSensorMonitor (active ONLY during CANDIDATE and
- *    initial verification window to distinguish two-wheel lean/vibration from cars & trains).
- */
 class PassiveTrackingService : Service() {
 
     companion object {
@@ -76,6 +74,7 @@ class PassiveTrackingService : Service() {
         private const val NOTIFICATION_ID = 3180
         private const val KILL_RECOVERY_WINDOW_MS = 2 * 3600_000L
         private const val IDLE_AUTO_FINISH_MS = 40 * 60_000L
+        private const val HEADSET_OFF_EARLY_FINISH_MS = 8 * 60_000L
         private const val IMU_ACTIVE_VERIFY_WINDOW_MS = 8 * 60_000L
 
         private val _runtimeState = MutableStateFlow(TrackingRuntimeState())
@@ -139,18 +138,64 @@ class PassiveTrackingService : Service() {
         locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         sensorMonitor = MotoHardwareSensorMonitor(this)
 
-        val store = (application as? MotoTraceApp)?.mapConfigStore
+        val app = application as? MotoTraceApp
+        val store = app?.mapConfigStore
+        val btHelper = app?.bluetoothHelper
+
         if (store != null) {
             serviceScope.launch(Dispatchers.Main) {
                 store.config.collect { cfg ->
+                    btHelper?.refreshActiveState()
                     if (isListenerRegistered && cfg.activeGpsBoost != registeredWithBoost) {
                         runCatching { locationManager?.removeUpdates(passiveListener) }
                         isListenerRegistered = false
                         ensureLocationUpdatesRegistered()
                     }
+                    syncContextFieldsToRuntime(System.currentTimeMillis(), allowFgsQuery = false)
                 }
             }
         }
+
+        if (btHelper != null) {
+            serviceScope.launch {
+                btHelper.state.collect {
+                    syncContextFieldsToRuntime(System.currentTimeMillis(), allowFgsQuery = false)
+                    if (_runtimeState.value.isServiceRunning) {
+                        updateNotification()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildContextSignals(nowMs: Long, allowFgsQuery: Boolean): RideContextSignals {
+        val app = application as? MotoTraceApp ?: return RideContextSignals.NONE
+        val cfg = app.mapConfigStore.config.value
+
+        val bt = if (cfg.enableBluetoothAssist) app.bluetoothHelper.state.value else null
+        val nav = if (cfg.enableNavKeepAliveAssist) {
+            app.navKeepAliveDetector.snapshot(nowMs, allowFgsQuery = allowFgsQuery)
+        } else {
+            null
+        }
+
+        return RideContextSignals(
+            isSelectedHeadsetConnected = bt?.isSelectedHeadsetConnected == true,
+            connectedHeadsetName = bt?.connectedDeviceName,
+            lastHeadsetDisconnectedAtMs = bt?.lastSelectedDisconnectedAtMs ?: 0L,
+            isNavKeepAliveActive = nav?.isNavigationLikelyActive == true,
+            isConfirmedMapAppRunning = nav?.isConfirmedMapAppRunning == true
+        )
+    }
+
+    private fun syncContextFieldsToRuntime(nowMs: Long, allowFgsQuery: Boolean): RideContextSignals {
+        val ctx = buildContextSignals(nowMs, allowFgsQuery)
+        _runtimeState.value = _runtimeState.value.copy(
+            isSelectedHeadsetConnected = ctx.isSelectedHeadsetConnected,
+            connectedHeadsetName = ctx.connectedHeadsetName,
+            isNavKeepAliveActive = ctx.isNavKeepAliveActive
+        )
+        return ctx
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -192,6 +237,7 @@ class PassiveTrackingService : Service() {
     }
 
     private fun promoteToForeground() {
+        syncContextFieldsToRuntime(System.currentTimeMillis(), allowFgsQuery = false)
         val notification = buildNotification()
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
@@ -318,6 +364,8 @@ class PassiveTrackingService : Service() {
 
     private fun handleIncomingLocation(location: Location) {
         val nowMs = if (location.time > 0L) location.time else System.currentTimeMillis()
+        (application as? MotoTraceApp)?.navKeepAliveDetector?.onPassiveLocationReceived(location.provider, nowMs)
+
         val raw = RawFix(
             timestampMs = nowMs,
             lat = location.latitude,
@@ -331,8 +379,10 @@ class PassiveTrackingService : Service() {
         val verdict = sensorMonitor.currentVerdict(nowMs)
 
         serviceScope.launch {
+            val allowFgs = stateMachine.phase == RideStateMachine.Phase.CANDIDATE
+            val ctxSignals = syncContextFieldsToRuntime(nowMs, allowFgsQuery = allowFgs)
             val dao = AppDatabase.get(this@PassiveTrackingService).dao()
-            val action = stateMachine.onLocationFix(raw, verdict)
+            val action = stateMachine.onLocationFix(raw, verdict, ctxSignals)
             syncSensorDutyCycle(nowMs)
 
             when (action) {
@@ -419,7 +469,6 @@ class PassiveTrackingService : Service() {
                 }
 
                 is StateMachineAction.AbortFalsePositiveRide -> {
-                    // Retroactively delete the train/car false-positive ride so history stays pure
                     val rId = activeRideId
                     activeRideId = null
                     activeRideStartMs = 0L
@@ -569,7 +618,8 @@ class PassiveTrackingService : Service() {
             while (isActive) {
                 delay(60_000L)
                 val now = System.currentTimeMillis()
-                // Shut off IMU if candidate stopped receiving fixes for > 3 minutes (e.g. parked/indoors)
+                val ctx = syncContextFieldsToRuntime(now, allowFgsQuery = false)
+
                 if (stateMachine.phase == RideStateMachine.Phase.CANDIDATE &&
                     lastCandidateFixMs > 0L && (now - lastCandidateFixMs) > 180_000L
                 ) {
@@ -588,7 +638,12 @@ class PassiveTrackingService : Service() {
                 val rId = activeRideId
                 if (rId != null && lastMovementTimeMs > 0L) {
                     val idleMs = now - lastMovementTimeMs
-                    if (idleMs >= IDLE_AUTO_FINISH_MS) {
+                    val headsetTurnedOff = ctx.lastHeadsetDisconnectedAtMs > 0L &&
+                        !ctx.isSelectedHeadsetConnected &&
+                        ctx.lastHeadsetDisconnectedAtMs >= (lastMovementTimeMs - 90_000L)
+                    val finishTimeout = if (headsetTurnedOff) HEADSET_OFF_EARLY_FINISH_MS else IDLE_AUTO_FINISH_MS
+
+                    if (idleMs >= finishTimeout) {
                         sealActiveRideIfNeeded()
                         syncSensorDutyCycle(now)
                         updateNotification()
@@ -643,12 +698,13 @@ class PassiveTrackingService : Service() {
 
         val st = _runtimeState.value
         val kmStr = String.format("%.1f km", st.liveDistanceMeters / 1000.0)
+        val btTag = if (st.isSelectedHeadsetConnected) " · 耳机已连" else ""
 
         val (title, text) = when (st.phase) {
-            RideStateMachine.Phase.IDLE -> "MotoTrace 待机监测中" to "6轴姿态 + 被动定位已就绪，骑车出发自动记录"
-            RideStateMachine.Phase.CANDIDATE -> "正在校验摩托姿态..." to "位移 ${st.candidateMeters.toInt()}m · 过滤乘车与轨道交通"
-            RideStateMachine.Phase.RECORDING -> "正在记录骑行 · $kmStr" to "沿途拍照将自动挂载至地图"
-            RideStateMachine.Phase.PAUSED -> "驻车暂停 · $kmStr" to "继续骑行自动恢复 · 满40分钟自动归档"
+            RideStateMachine.Phase.IDLE -> "MotoTrace 待机监测中" to "姿态/蓝牙/导航多维识别已就绪$btTag"
+            RideStateMachine.Phase.CANDIDATE -> "正在校验骑行特征..." to "位移 ${st.candidateMeters.toInt()}m$btTag"
+            RideStateMachine.Phase.RECORDING -> "正在记录骑行 · $kmStr" to "沿途拍照自动挂载至地图$btTag"
+            RideStateMachine.Phase.PAUSED -> "驻车暂停 · $kmStr" to "继续骑行自动恢复 · 摘盔关机8分钟归档"
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)

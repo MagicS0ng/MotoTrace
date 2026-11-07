@@ -477,8 +477,10 @@ private fun LiveStatusCapsule(runtime: TrackingRuntimeState) {
             Triple(Color(0xFF38BDF8), false, rejectLabel)
         }
 
-        else ->
-            Triple(Color(0xFF38BDF8), true, "无感监测中")
+        else -> {
+            val sub = if (runtime.isSelectedHeadsetConnected) "无感监测  ·  耳机已连" else "无感监测中"
+            Triple(Color(0xFF38BDF8), true, sub)
+        }
     }
 
     Surface(
