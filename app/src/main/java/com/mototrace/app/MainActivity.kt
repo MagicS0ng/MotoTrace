@@ -45,27 +45,19 @@ import coil.compose.AsyncImage
 import com.mototrace.app.compat.PermissionCompatHelper
 import com.mototrace.app.data.db.RideEntity
 import com.mototrace.app.data.db.RidePhotoEntity
+import com.mototrace.app.data.db.RideStatus
 import com.mototrace.app.domain.DetectedTransport
 import com.mototrace.app.domain.RideStateMachine
 import com.mototrace.app.service.PassiveTrackingService
 import com.mototrace.app.service.TrackingRuntimeState
 import com.mototrace.app.ui.MainViewModel
+import com.mototrace.app.ui.MotoColors
 import com.mototrace.app.ui.MotoMapView
 import com.mototrace.app.ui.PhotoLightboxDialog
 import com.mototrace.app.ui.SettingsSheet
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-
-private val ObsidianColorScheme = darkColorScheme(
-    primary = Color(0xFFF59E0B),
-    onPrimary = Color(0xFF0A0E17),
-    secondary = Color(0xFF38BDF8),
-    surface = Color(0xFF0C111D),
-    background = Color(0xFF080C14),
-    onSurface = Color(0xFFF8FAFC),
-    onBackground = Color(0xFFF8FAFC)
-)
 
 private val cardDateFmt = DateTimeFormatter.ofPattern("MM.dd HH:mm")
     .withZone(ZoneId.systemDefault())
@@ -80,7 +72,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         setContent {
-            MaterialTheme(colorScheme = ObsidianColorScheme) {
+            MaterialTheme(colorScheme = MotoColors.ColorScheme) {
                 MotoTraceSpatialScreen()
             }
         }
@@ -1037,13 +1029,13 @@ private fun ExpeditionRowCard(
                         style = TabularStyle,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFF59E0B)
+                        color = MotoColors.AmberPrimary
                     )
-                    if (ride.status != "FINISHED") {
+                    if (ride.status != RideStatus.FINISHED) {
                         Text(
-                            text = if (ride.status == "RECORDING") "记录中" else "暂停",
+                            text = if (ride.status == RideStatus.RECORDING) "记录中" else "暂停",
                             fontSize = 10.5.sp,
-                            color = Color(0xFF10B981)
+                            color = MotoColors.EmeraldSignal
                         )
                     }
                 }

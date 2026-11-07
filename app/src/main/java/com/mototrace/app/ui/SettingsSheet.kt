@@ -24,8 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +33,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mototrace.app.MotoTraceApp
+import com.mototrace.app.R
 import com.mototrace.app.compat.BluetoothHeadsetHelper
 import com.mototrace.app.compat.NavigationKeepAliveDetector
 import com.mototrace.app.compat.RomKeepAliveHelper
@@ -126,9 +127,9 @@ fun SettingsSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0C111C),
-        contentColor = Color(0xFFF8FAFC),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0xFF334155)) }
+        containerColor = MotoColors.SurfaceSheet,
+        contentColor = MotoColors.TextPrimary,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MotoColors.DragHandle) }
     ) {
         Column(
             modifier = Modifier
@@ -142,7 +143,7 @@ fun SettingsSheet(
 
             // 1. Map Style Grid
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("底图风格", fontSize = 12.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
+                Text("底图风格", fontSize = 12.sp, color = MotoColors.TextMuted, fontWeight = FontWeight.Medium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -168,16 +169,16 @@ fun SettingsSheet(
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0x26F59E0B),
-                                selectedLabelColor = Color(0xFFF59E0B),
-                                containerColor = Color(0xFF141C2B),
-                                labelColor = Color(0xFFCBD5E1)
+                                selectedContainerColor = MotoColors.AmberFill,
+                                selectedLabelColor = MotoColors.AmberPrimary,
+                                containerColor = MotoColors.SurfaceCard,
+                                labelColor = MotoColors.TextSecondary
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = selected,
-                                borderColor = Color(0x1AFFFFFF),
-                                selectedBorderColor = Color(0x80F59E0B)
+                                borderColor = MotoColors.DividerSubtle,
+                                selectedBorderColor = MotoColors.AmberBorder
                             )
                         )
                     }
@@ -186,8 +187,8 @@ fun SettingsSheet(
                 if (presetId == BuiltinMapPreset.CUSTOM_BYOK.id) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF141C2B),
-                        border = BorderStroke(1.dp, Color(0x14FFFFFF))
+                        color = MotoColors.SurfaceCard,
+                        border = BorderStroke(1.dp, MotoColors.BorderSubtle)
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -226,8 +227,8 @@ fun SettingsSheet(
             // 2. Configurable Bluetooth Headset Assist
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF141C2B),
-                border = BorderStroke(1.dp, Color(0x14FFFFFF))
+                color = MotoColors.SurfaceCard,
+                border = BorderStroke(1.dp, MotoColors.BorderSubtle)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -246,7 +247,7 @@ fun SettingsSheet(
                             Icon(
                                 imageVector = Icons.Rounded.Headset,
                                 contentDescription = null,
-                                tint = Color(0xFFF59E0B),
+                                tint = MotoColors.AmberPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Column {
@@ -254,7 +255,7 @@ fun SettingsSheet(
                                 Text(
                                     "检测到选定头盔蓝牙连接时，大幅提升低速骑行识别率",
                                     fontSize = 11.5.sp,
-                                    color = Color(0xFF94A3B8)
+                                    color = MotoColors.TextMuted
                                 )
                             }
                         }
@@ -265,14 +266,14 @@ fun SettingsSheet(
                                 persistNow(newBtAssist = it)
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF0B0F19),
-                                checkedTrackColor = Color(0xFFF59E0B)
+                                checkedThumbColor = MotoColors.OnAmberDark,
+                                checkedTrackColor = MotoColors.AmberPrimary
                             )
                         )
                     }
 
                     if (btAssist) {
-                        HorizontalDivider(color = Color(0x14FFFFFF))
+                        HorizontalDivider(color = MotoColors.BorderSubtle)
 
                         if (!hasBtPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             Row(
@@ -283,7 +284,7 @@ fun SettingsSheet(
                                 Text(
                                     "授权后可勾选历史配对的头盔蓝牙",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF94A3B8),
+                                    color = MotoColors.TextMuted,
                                     modifier = Modifier.weight(1f)
                                 )
                                 FilledTonalButton(
@@ -299,23 +300,23 @@ fun SettingsSheet(
                             Text(
                                 "暂无系统已配对蓝牙设备，请先在系统设置中配对头盔耳机",
                                 fontSize = 12.sp,
-                                color = Color(0xFF64748B)
+                                color = MotoColors.TextDim
                             )
                         } else {
                             Text(
                                 "选择你的头盔蓝牙设备（已选 ${selectedHeadsetKeys.size} 台）",
                                 fontSize = 12.sp,
-                                color = Color(0xFF94A3B8)
+                                color = MotoColors.TextMuted
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 pairedDevices.forEach { dev ->
                                     val isSelected = dev.key in selectedHeadsetKeys
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = if (isSelected) Color(0x22F59E0B) else Color(0xFF0E1522),
+                                        color = if (isSelected) MotoColors.AmberFill else MotoColors.SurfaceCardSubtle,
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isSelected) Color(0x77F59E0B) else Color(0x12FFFFFF)
+                                            if (isSelected) MotoColors.AmberBorder else MotoColors.BorderSubtle
                                         ),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -338,18 +339,18 @@ fun SettingsSheet(
                                                     dev.displayName,
                                                     fontSize = 13.5.sp,
                                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                                    color = if (isSelected) Color(0xFFF59E0B) else Color(0xFFE2E8F0)
+                                                    color = if (isSelected) MotoColors.AmberPrimary else MotoColors.TextSecondary
                                                 )
                                                 if (dev.isCurrentlyConnected) {
-                                                    Text("当前已连接", fontSize = 11.sp, color = Color(0xFF10B981))
+                                                    Text("当前已连接", fontSize = 11.sp, color = MotoColors.EmeraldSignal)
                                                 }
                                             }
                                             Checkbox(
                                                 checked = isSelected,
                                                 onCheckedChange = null,
                                                 colors = CheckboxDefaults.colors(
-                                                    checkedColor = Color(0xFFF59E0B),
-                                                    checkmarkColor = Color(0xFF0B0F19)
+                                                    checkedColor = MotoColors.AmberPrimary,
+                                                    checkmarkColor = MotoColors.OnAmberDark
                                                 )
                                             )
                                         }
@@ -364,8 +365,8 @@ fun SettingsSheet(
             // 3. Configurable Map Navigation Keep-Alive Assist (Notification-Free!)
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF141C2B),
-                border = BorderStroke(1.dp, Color(0x14FFFFFF))
+                color = MotoColors.SurfaceCard,
+                border = BorderStroke(1.dp, MotoColors.BorderSubtle)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -384,7 +385,7 @@ fun SettingsSheet(
                             Icon(
                                 imageVector = Icons.Rounded.Navigation,
                                 contentDescription = null,
-                                tint = Color(0xFF38BDF8),
+                                tint = MotoColors.CyanTelemetry,
                                 modifier = Modifier.size(20.dp)
                             )
                             Column {
@@ -392,7 +393,7 @@ fun SettingsSheet(
                                 Text(
                                     "捕获后台导航语音流与 1Hz 卫星保活脉冲（关闭通知栏亦有效）",
                                     fontSize = 11.5.sp,
-                                    color = Color(0xFF94A3B8)
+                                    color = MotoColors.TextMuted
                                 )
                             }
                         }
@@ -403,33 +404,33 @@ fun SettingsSheet(
                                 persistNow(newNavAssist = it)
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF0B0F19),
-                                checkedTrackColor = Color(0xFFF59E0B)
+                                checkedThumbColor = MotoColors.OnAmberDark,
+                                checkedTrackColor = MotoColors.AmberPrimary
                             )
                         )
                     }
 
                     if (navKeepAliveAssist && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        HorizontalDivider(color = Color(0x14FFFFFF))
+                        HorizontalDivider(color = MotoColors.BorderSubtle)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                Text("内核保活包名精确匹配（可选）", fontSize = 12.5.sp, color = Color(0xFFE2E8F0))
+                                Text("内核前台服务动态识别（可选）", fontSize = 12.5.sp, color = MotoColors.TextSecondary)
                                 Text(
-                                    if (hasUsagePerm) "已授权识别高德/百度/腾讯后台导航服务"
-                                    else "静音不播报时，可授权读取地图后台服务状态",
+                                    if (hasUsagePerm) "已授权自动识别本机已安装地图软件的后台导航服务"
+                                    else "导航彻底静音时，可授权读取本机地图软件的后台保活状态",
                                     fontSize = 11.sp,
-                                    color = Color(0xFF94A3B8)
+                                    color = MotoColors.TextMuted
                                 )
                             }
                             if (hasUsagePerm) {
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
                                     contentDescription = null,
-                                    tint = Color(0xFF10B981),
+                                    tint = MotoColors.EmeraldSignal,
                                     modifier = Modifier.size(20.dp)
                                 )
                             } else {
@@ -448,8 +449,8 @@ fun SettingsSheet(
             // 4. IMU Status & Active GPS Fallback
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF141C2B),
-                border = BorderStroke(1.dp, Color(0x14FFFFFF))
+                color = MotoColors.SurfaceCard,
+                border = BorderStroke(1.dp, MotoColors.BorderSubtle)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -462,7 +463,7 @@ fun SettingsSheet(
                         Icon(
                             imageVector = Icons.Rounded.Sensors,
                             contentDescription = null,
-                            tint = Color(0xFFF59E0B),
+                            tint = MotoColors.AmberPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                         Column {
@@ -471,12 +472,12 @@ fun SettingsSheet(
                                 if (hasGyro) "压弯倾角 / 震动频谱 / 单车踏频剔除已就绪"
                                 else "仅加速度频谱模式（设备无陀螺仪）",
                                 fontSize = 11.5.sp,
-                                color = Color(0xFF94A3B8)
+                                color = MotoColors.TextMuted
                             )
                         }
                     }
 
-                    HorizontalDivider(color = Color(0x14FFFFFF))
+                    HorizontalDivider(color = MotoColors.BorderSubtle)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -488,7 +489,7 @@ fun SettingsSheet(
                             Text(
                                 "不开任何地图跑熟路时，独立唤醒低功耗定位",
                                 fontSize = 11.5.sp,
-                                color = Color(0xFF94A3B8)
+                                color = MotoColors.TextMuted
                             )
                         }
                         Switch(
@@ -498,8 +499,8 @@ fun SettingsSheet(
                                 persistNow(newBoost = it)
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF0B0F19),
-                                checkedTrackColor = Color(0xFFF59E0B)
+                                checkedThumbColor = MotoColors.OnAmberDark,
+                                checkedTrackColor = MotoColors.AmberPrimary
                             )
                         )
                     }
@@ -509,8 +510,8 @@ fun SettingsSheet(
             // 5. Background Keep-Alive
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF141C2B),
-                border = BorderStroke(1.dp, Color(0x14FFFFFF))
+                color = MotoColors.SurfaceCard,
+                border = BorderStroke(1.dp, MotoColors.BorderSubtle)
             ) {
                 Row(
                     modifier = Modifier
@@ -525,7 +526,7 @@ fun SettingsSheet(
                             if (ignoringBattery) "已加入系统电池白名单，锁屏不中断"
                             else "建议开启以防止锁屏后系统冻结后台监听",
                             fontSize = 11.5.sp,
-                            color = Color(0xFF94A3B8)
+                            color = MotoColors.TextMuted
                         )
                     }
 
@@ -533,7 +534,7 @@ fun SettingsSheet(
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = Color(0xFF10B981),
+                            tint = MotoColors.EmeraldSignal,
                             modifier = Modifier.size(22.dp)
                         )
                     } else {
@@ -549,17 +550,23 @@ fun SettingsSheet(
         }
     }
 
-    // Non-Headset Confirmation Dialog ("这台设备可能不是您的蓝牙耳机，是否确认")
+    // Protocol-based Non-Headset Confirmation Dialog
     suspectDevicePendingConfirm?.let { suspect ->
         AlertDialog(
             onDismissRequest = { suspectDevicePendingConfirm = null },
-            containerColor = Color(0xFF111827),
-            title = { Text("确认蓝牙设备", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            containerColor = MotoColors.SurfaceDialog,
+            title = {
+                Text(
+                    stringResource(R.string.bt_suspect_dialog_title),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
             text = {
                 Text(
-                    "「${suspect.displayName}」这台设备可能不是您的蓝牙耳机，是否确认？",
+                    stringResource(R.string.bt_suspect_dialog_message, suspect.displayName),
                     fontSize = 14.sp,
-                    color = Color(0xFFCBD5E1)
+                    color = MotoColors.TextSecondary
                 )
             },
             confirmButton = {
@@ -569,12 +576,16 @@ fun SettingsSheet(
                         suspectDevicePendingConfirm = null
                     }
                 ) {
-                    Text("确认选择", color = Color(0xFFF59E0B), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        stringResource(R.string.bt_suspect_dialog_confirm),
+                        color = MotoColors.AmberPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { suspectDevicePendingConfirm = null }) {
-                    Text("取消", color = Color(0xFF94A3B8))
+                    Text(stringResource(R.string.common_cancel), color = MotoColors.TextMuted)
                 }
             }
         )

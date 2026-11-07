@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.mototrace.app.data.db.MotoTraceDao
@@ -107,10 +108,13 @@ object MediaStorePhotoScanner {
                     val name = cursor.getString(nameCol) ?: "IMG_$id"
                     val pathInfo = if (pathCol >= 0) (cursor.getString(pathCol) ?: "") else ""
 
-                    // Skip system screenshots cleanly so only real camera / action-cam shots are pinned
-                    if (pathInfo.contains("Screenshots", ignoreCase = true) ||
-                        name.startsWith("Screenshot_", ignoreCase = true)
-                    ) {
+                    // Skip system screenshots via Android standard Environment directory semantics
+                    val screenshotDirName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        Environment.DIRECTORY_SCREENSHOTS
+                    } else {
+                        "Screenshots"
+                    }
+                    if (pathInfo.contains(screenshotDirName, ignoreCase = true)) {
                         continue
                     }
 

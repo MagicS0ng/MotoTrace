@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mototrace.app.MotoTraceApp
+import com.mototrace.app.R
 import com.mototrace.app.data.MapTileConfig
 import com.mototrace.app.data.MediaStorePhotoScanner
 import com.mototrace.app.data.RideExporter
@@ -48,8 +49,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun rescanPhotosForRide(rideId: Long) {
         viewModelScope.launch {
-            val count = MediaStorePhotoScanner.scanAndSyncRidePhotos(getApplication(), dao, rideId)
-            _toastMessage.tryEmit("📷 已同步 $count 张沿途照片")
+            val app = getApplication<Application>()
+            val count = MediaStorePhotoScanner.scanAndSyncRidePhotos(app, dao, rideId)
+            _toastMessage.tryEmit(app.getString(R.string.toast_photos_synced, count))
         }
     }
 
@@ -64,21 +66,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             if (_selectedRideId.value == rideId) _selectedRideId.value = null
             dao.deleteRide(rideId)
-            _toastMessage.tryEmit("已删除该段行程")
+            _toastMessage.tryEmit(getApplication<Application>().getString(R.string.toast_ride_deleted))
         }
     }
 
     fun mergeWithPreviousRide(currentRideId: Long) {
         viewModelScope.launch {
+            val app = getApplication<Application>()
             val currentList = rides.value
             val idx = currentList.indexOfFirst { it.id == currentRideId }
             if (idx >= 0 && idx + 1 < currentList.size) {
                 val olderRide = currentList[idx + 1]
                 dao.mergeRides(targetRideId = olderRide.id, sourceRideId = currentRideId)
                 _selectedRideId.value = olderRide.id
-                _toastMessage.tryEmit("已合并至「${olderRide.title}」")
+                _toastMessage.tryEmit(app.getString(R.string.toast_ride_merged, olderRide.title))
             } else {
-                _toastMessage.tryEmit("没有可合并的相邻历史行程")
+                _toastMessage.tryEmit(app.getString(R.string.toast_no_adjacent_ride))
             }
         }
     }

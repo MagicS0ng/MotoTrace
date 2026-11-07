@@ -1,16 +1,20 @@
 package com.mototrace.app.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.util.LruCache
 import android.util.Size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.exifinterface.media.ExifInterface
+import com.mototrace.app.compat.PermissionCompatHelper
 import com.mototrace.app.data.MapTileConfig
 import com.mototrace.app.data.db.RidePhotoEntity
 import com.mototrace.app.data.db.TrackPointEntity
@@ -79,8 +83,14 @@ fun MotoMapView(
                 zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                 minZoomLevel = 3.5
                 maxZoomLevel = 19.0
-                controller.setZoom(11.5)
-                controller.setCenter(GeoPoint(31.2304, 121.4737))
+                val (initCenter, initZoom) = resolveInitialViewport(
+                    context = ctx,
+                    liveLocation = liveLocation,
+                    trackSegments = trackSegments,
+                    useGcj02 = tileConfig.effectiveGcj02
+                )
+                controller.setZoom(initZoom)
+                controller.setCenter(initCenter)
 
                 addMapListener(object : MapListener {
                     override fun onScroll(event: ScrollEvent?): Boolean = false
@@ -102,20 +112,21 @@ fun MotoMapView(
 
             // 1. Tile Source + Dark Telemetry Shader
             val template = tileConfig.effectiveUrlTemplate
-            val expectedSourceName = "MotoTile_${template.hashCode()}"
+            val subdomains = tileConfig.effectiveSubdomains
+            val expectedSourceName = "MotoTile_${template.hashCode()}_${subdomains.hashCode()}"
             if (mapView.tileProvider.tileSource.name() != expectedSourceName) {
-                mapView.setTileSource(createFlexibleTileSource(expectedSourceName, template))
+                mapView.setTileSource(createFlexibleTileSource(expectedSourceName, template, subdomains))
             }
 
             val tilesOverlay = mapView.overlayManager.tilesOverlay
             if (tileConfig.effectiveDarkShader) {
                 tilesOverlay.setColorFilter(DarkTelemetryTileFilter)
-                tilesOverlay.loadingBackgroundColor = Color.parseColor("#0A0F1A")
-                tilesOverlay.loadingLineColor = Color.parseColor("#131C2E")
+                tilesOverlay.loadingBackgroundColor = MotoColors.BgDeep.toArgb()
+                tilesOverlay.loadingLineColor = MotoColors.SurfaceCard.toArgb()
             } else {
                 tilesOverlay.setColorFilter(null)
-                tilesOverlay.loadingBackgroundColor = Color.parseColor("#E2E8F0")
-                tilesOverlay.loadingLineColor = Color.parseColor("#CBD5E1")
+                tilesOverlay.loadingBackgroundColor = Color.LTGRAY
+                tilesOverlay.loadingLineColor = Color.GRAY
             }
 
             fun toDisplayGeo(lat: Double, lon: Double): GeoPoint {
@@ -131,13 +142,7 @@ fun MotoMapView(
             val allGeoPts = mutableListOf<GeoPoint>()
 
             // 2. Glowing Multi-Segment Track Polylines + Start/End Anchors
-            val palette = intArrayOf(
-                Color.parseColor("#F59E0B"), // Moto Amber
-                Color.parseColor("#38BDF8"), // Telemetry Cyan
-                Color.parseColor("#10B981"), // Signal Emerald
-                Color.parseColor("#A78BFA"), // Violet
-                Color.parseColor("#FB7185")  // Coral
-            )
+            val palette = MotoColors.TrackSegmentPaletteArgb
 
             trackSegments.forEachIndexed { idx, seg ->
                 if (seg.isEmpty()) return@forEachIndexed
@@ -257,7 +262,51 @@ fun MotoMapView(
     )
 }
 
-private fun createFlexibleTileSource(name: String, template: String): OnlineTileSourceBase {
+@SuppressLint("MissingPermission")
+private fun resolveInitialViewport(
+    context: Context,
+    liveLocation: Pair<Double, Double>?,
+    trackSegments: List<List<TrackPointEntity>>,
+    useGcj02: Boolean
+): Pair<GeoPoint, Double> {
+    fun project(lat: Double, lon: Double): GeoPoint {
+        return if (useGcj02) {
+            val (glat, glon) = CoordTransform.wgs84ToGcj02(lat, lon)
+            GeoPoint(glat, glon)
+        } else {
+            GeoPoint(lat, lon)
+        }
+    }
+
+    if (liveLocation != null) {
+        return project(liveLocation.first, liveLocation.second) to 13.5
+    }
+
+    val lastRecorded = trackSegments.firstOrNull { it.isNotEmpty() }?.lastOrNull()
+    if (lastRecorded != null) {
+        return project(lastRecorded.lat, lastRecorded.lon) to 12.5
+    }
+
+    val perms = PermissionCompatHelper.inspect(context)
+    if (perms.hasFineLocation || perms.hasCoarseOnly) {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val sysLoc = lm?.allProviders.orEmpty()
+            .mapNotNull { runCatching { lm?.getLastKnownLocation(it) }.getOrNull() }
+            .maxByOrNull { it.time }
+        if (sysLoc != null) {
+            return project(sysLoc.latitude, sysLoc.longitude) to 12.5
+        }
+    }
+
+    return GeoPoint(34.5, 108.9) to 4.5
+}
+
+private fun createFlexibleTileSource(
+    name: String,
+    template: String,
+    subdomains: List<String>
+): OnlineTileSourceBase {
+    val safeSubs = subdomains.ifEmpty { listOf("a", "b", "c") }
     return object : OnlineTileSourceBase(
         name,
         1,
@@ -270,13 +319,12 @@ private fun createFlexibleTileSource(name: String, template: String): OnlineTile
             val z = MapTileIndex.getZoom(pMapTileIndex)
             val x = MapTileIndex.getX(pMapTileIndex)
             val y = MapTileIndex.getY(pMapTileIndex)
-            val sub = ((x + y) % 4 + 1).toString()
-            val subAbc = ('a' + ((x + y) % 3)).toString()
+            val sub = safeSubs[(x + y).mod(safeSubs.size)]
             return baseUrl
                 .replace("{z}", z.toString())
                 .replace("{x}", x.toString())
                 .replace("{y}", y.toString())
-                .replace("{s}", if (baseUrl.contains("0{s}")) sub else subAbc)
+                .replace("{s}", sub)
         }
     }
 }

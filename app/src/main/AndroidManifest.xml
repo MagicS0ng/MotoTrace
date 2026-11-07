@@ -46,6 +46,18 @@
         android:name="android.hardware.bluetooth"
         android:required="false" />
 
+    <!-- Standard RFC 5870 geo: URI visibility to dynamically discover installed map apps without hardcoding package names -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google.navigation" />
+        </intent>
+    </queries>
+
     <application
         android:name=".MotoTraceApp"
         android:allowBackup="true"

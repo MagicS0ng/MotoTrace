@@ -1,6 +1,8 @@
 package com.mototrace.app
 
+import android.bluetooth.BluetoothClass
 import com.mototrace.app.compat.BluetoothHeadsetHelper
+import com.mototrace.app.compat.BtProtocolProfile
 import com.mototrace.app.data.db.TrackPointEntity
 import com.mototrace.app.domain.DetectedTransport
 import com.mototrace.app.domain.MotoDynamicsEvaluator
@@ -17,6 +19,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.UUID
 
 class MotoTraceDomainTest {
 
@@ -246,20 +249,76 @@ class MotoTraceDomainTest {
     }
 
     @Test
-    fun `bluetooth device heuristic distinguishes helmet headsets from cars watches and speakers`() {
-        assertTrue(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("VIMOTO V9S", null))
-        assertTrue(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("Cardo Packtalk Edge", null))
-        assertTrue(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("Sena 50S", null))
-        assertTrue(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("Galaxy Buds3 Pro", null))
-        assertTrue(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("我的头盔 VIMOTO V8S", null))
+    fun `bluetooth SIG protocol classifier distinguishes headsets from car audio wearables and speakers without name hardcoding`() {
+        // 1. Standard Bluetooth SIG Wearable Headset / Headphones / Handsfree CoD -> true regardless of alias
+        assertTrue(
+            BluetoothHeadsetHelper.isLikelyHeadsetByProtocol(
+                BtProtocolProfile(
+                    majorDeviceClass = BluetoothClass.Device.Major.AUDIO_VIDEO,
+                    deviceClass = BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET
+                )
+            )
+        )
+        assertTrue(
+            BluetoothHeadsetHelper.isLikelyHeadsetByProtocol(
+                BtProtocolProfile(
+                    majorDeviceClass = BluetoothClass.Device.Major.AUDIO_VIDEO,
+                    deviceClass = BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES
+                )
+            )
+        )
 
-        // Non-headsets must return false so UI pops "这台设备可能不是您的蓝牙耳机，是否确认？"
-        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("BMW 325Li", null))
-        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("BYD Auto Audio", null))
-        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("Galaxy Watch7", null))
-        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("Xiaomi Smart Band 8", null))
-        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("客厅电视", null))
-        assertFalse(BluetoothHeadsetHelper.checkLikelyHeadsetByNameAndClass("JBL Soundbar", null))
+        // 2. Dual-mode UNCATEGORIZED earbuds exposing standard HFP (0x111E) + A2DP Sink (0x110B) SDP UUIDs -> true
+        val hfp16 = BluetoothHeadsetHelper.extractBluetoothSig16BitUuid(
+            UUID.fromString("0000111e-0000-1000-8000-00805f9b34fb")
+        )
+        val a2dp16 = BluetoothHeadsetHelper.extractBluetoothSig16BitUuid(
+            UUID.fromString("0000110b-0000-1000-8000-00805f9b34fb")
+        )
+        assertEquals(BluetoothHeadsetHelper.UUID16_HFP, hfp16)
+        assertEquals(BluetoothHeadsetHelper.UUID16_A2DP_SINK, a2dp16)
+        assertTrue(
+            BluetoothHeadsetHelper.isLikelyHeadsetByProtocol(
+                BtProtocolProfile(
+                    majorDeviceClass = BluetoothClass.Device.Major.UNCATEGORIZED,
+                    serviceUuids16 = setOfNotNull(hfp16, a2dp16)
+                )
+            )
+        )
+
+        // 3. Car Stereo, Smartwatch, Loudspeaker, TV, and HID Peripheral -> false (triggers user confirmation dialog)
+        assertFalse(
+            BluetoothHeadsetHelper.isLikelyHeadsetByProtocol(
+                BtProtocolProfile(
+                    majorDeviceClass = BluetoothClass.Device.Major.AUDIO_VIDEO,
+                    deviceClass = BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO
+                )
+            )
+        )
+        assertFalse(
+            BluetoothHeadsetHelper.isLikelyHeadsetByProtocol(
+                BtProtocolProfile(
+                    majorDeviceClass = BluetoothClass.Device.Major.WEARABLE,
+                    deviceClass = BluetoothClass.Device.WEARABLE_WRIST_WATCH
+                )
+            )
+        )
+        assertFalse(
+            BluetoothHeadsetHelper.isLikelyHeadsetByProtocol(
+                BtProtocolProfile(
+                    majorDeviceClass = BluetoothClass.Device.Major.AUDIO_VIDEO,
+                    deviceClass = BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER
+                )
+            )
+        )
+        assertFalse(
+            BluetoothHeadsetHelper.isLikelyHeadsetByProtocol(
+                BtProtocolProfile(
+                    majorDeviceClass = BluetoothClass.Device.Major.UNCATEGORIZED,
+                    serviceUuids16 = setOf(BluetoothHeadsetHelper.UUID16_HID)
+                )
+            )
+        )
     }
 
     @Test

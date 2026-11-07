@@ -1,4 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">MotoTrace</string>
+
+    <!-- Notification & Service Strings -->
+    <string name="notif_channel_name">MotoTrace 自动骑行监测</string>
+    <string name="notif_channel_desc">静默识别摩托骑行轨迹并自动关联实拍照片</string>
+    <string name="notif_bt_connected_suffix"> · 耳机已连</string>
+    <string name="notif_idle_title">MotoTrace 待机监测中</string>
+    <string name="notif_idle_text">姿态/蓝牙/导航多维识别已就绪%1$s</string>
+    <string name="notif_candidate_title">正在校验骑行特征...</string>
+    <string name="notif_candidate_text">位移 %1$dm%2$s</string>
+    <string name="notif_recording_title">正在记录骑行 · %1$.1f km</string>
+    <string name="notif_recording_text">沿途拍照自动挂载至地图%1$s</string>
+    <string name="notif_paused_title">驻车暂停 · %1$.1f km</string>
+    <string name="notif_paused_text">继续骑行自动恢复 · 蓝牙断开后自动快速归档</string>
+    <string name="notif_action_finish">结束归档</string>
+    <string name="notif_action_manual_start">手动开录</string>
+    <string name="notif_action_stop">停止</string>
+    <string name="default_ride_title_fmt">摩旅记录 %1$s</string>
+
+    <!-- Bluetooth & Settings Confirmation -->
+    <string name="bt_suspect_dialog_title">确认蓝牙设备</string>
+    <string name="bt_suspect_dialog_message">「%1$s」这台设备可能不是您的蓝牙耳机，是否确认？</string>
+    <string name="bt_suspect_dialog_confirm">确认选择</string>
+    <string name="common_cancel">取消</string>
+    <string name="common_save">保存</string>
+
+    <!-- Feedback & Export -->
+    <string name="toast_photos_synced">已同步 %1$d 张沿途照片</string>
+    <string name="toast_ride_deleted">已删除该段行程</string>
+    <string name="toast_ride_merged">已合并至「%1$s」</string>
+    <string name="toast_no_adjacent_ride">没有可合并的相邻历史行程</string>
+    <string name="share_gpx_title">分享 GPX 摩旅轨迹</string>
+    <string name="share_blog_json_title">导出静态博客轨迹 JSON</string>
 </resources>

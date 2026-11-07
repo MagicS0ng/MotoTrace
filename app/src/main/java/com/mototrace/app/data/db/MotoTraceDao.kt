@@ -15,7 +15,9 @@ interface MotoTraceDao {
     @Query("SELECT * FROM rides WHERE id = :rideId LIMIT 1")
     suspend fun getRideById(rideId: Long): RideEntity?
 
-    @Query("SELECT * FROM rides WHERE status IN ('RECORDING', 'PAUSED') ORDER BY endTimeMs DESC LIMIT 1")
+    @Query(
+        "SELECT * FROM rides WHERE status IN ('${RideStatus.RECORDING}', '${RideStatus.PAUSED}') ORDER BY endTimeMs DESC LIMIT 1"
+    )
     suspend fun findLatestUnfinishedRide(): RideEntity?
 
     @Insert

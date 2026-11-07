@@ -3,6 +3,7 @@ package com.mototrace.app.data
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.mototrace.app.R
 import com.mototrace.app.data.db.MotoTraceDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,7 +63,7 @@ object RideExporter {
             outFile
         } ?: return
 
-        shareFile(context, file, "application/gpx+xml", "分享 GPX 摩旅轨迹")
+        shareFile(context, file, "application/gpx+xml", context.getString(R.string.share_gpx_title))
     }
 
     suspend fun exportHugoBlogJsonAndShare(context: Context, dao: MotoTraceDao, rideId: Long) {
@@ -104,7 +105,7 @@ object RideExporter {
             outFile
         } ?: return
 
-        shareFile(context, file, "application/json", "导出静态博客轨迹 JSON")
+        shareFile(context, file, "application/json", context.getString(R.string.share_blog_json_title))
     }
 
     private fun shareFile(context: Context, file: File, mimeType: String, chooserTitle: String) {
