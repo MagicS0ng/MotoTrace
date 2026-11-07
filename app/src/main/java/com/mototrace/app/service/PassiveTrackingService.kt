@@ -27,9 +27,12 @@ import com.mototrace.app.data.db.AppDatabase
 import com.mototrace.app.data.db.RideEntity
 import com.mototrace.app.data.db.RideStatus
 import com.mototrace.app.data.db.TrackPointEntity
+import com.mototrace.app.domain.DetectedTransport
+import com.mototrace.app.domain.MotoHardwareSensorMonitor
 import com.mototrace.app.domain.RawFix
 import com.mototrace.app.domain.RideStateMachine
 import com.mototrace.app.domain.StateMachineAction
+import com.mototrace.app.util.CoordTransform
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,11 +45,13 @@ data class TrackingRuntimeState(
     val isServiceRunning: Boolean = false,
     val phase: RideStateMachine.Phase = RideStateMachine.Phase.IDLE,
     val activeRideId: Long? = null,
+    val activeRideStartMs: Long? = null,
     val liveDistanceMeters: Double = 0.0,
     val liveMaxAltM: Double = 0.0,
     val candidateMeters: Double = 0.0,
-    val candidateMotoHits: Int = 0,
-    val requiredMotoHits: Int = 3,
+    val motoConfidence: Float = 0f,
+    val lastRejectedTransport: DetectedTransport = DetectedTransport.UNKNOWN,
+    val lastRejectedAtMs: Long = 0L,
     val lastSpeedKmh: Float = 0f,
     val lastFixLat: Double? = null,
     val lastFixLon: Double? = null,
@@ -54,11 +59,10 @@ data class TrackingRuntimeState(
 )
 
 /**
- * Zero-GMS Foreground Service powered by native AOSP LocationManager.PASSIVE_PROVIDER:
- * - Piggybacks onto Baidu Maps / AMap navigation GPS stream with ~0% extra battery drain.
- * - Includes START_STICKY kill-recovery (< 2h unfinished ride auto-reattachment).
- * - Includes 60s watchdog timer so rides still auto-finish cleanly 40 minutes after parking
- *   even when the user closes their navigation app and passive GPS fixes cease.
+ * Zero-GMS Foreground Service combining:
+ * 1. Native AOSP LocationManager.PASSIVE_PROVIDER (~0% idle battery drain).
+ * 2. Duty-cycled 6-axis IMU MotoHardwareSensorMonitor (active ONLY during CANDIDATE and
+ *    initial verification window to distinguish two-wheel lean/vibration from cars & trains).
  */
 class PassiveTrackingService : Service() {
 
@@ -72,6 +76,7 @@ class PassiveTrackingService : Service() {
         private const val NOTIFICATION_ID = 3180
         private const val KILL_RECOVERY_WINDOW_MS = 2 * 3600_000L
         private const val IDLE_AUTO_FINISH_MS = 40 * 60_000L
+        private const val IMU_ACTIVE_VERIFY_WINDOW_MS = 8 * 60_000L
 
         private val _runtimeState = MutableStateFlow(TrackingRuntimeState())
         val runtimeState: StateFlow<TrackingRuntimeState> = _runtimeState.asStateFlow()
@@ -105,14 +110,16 @@ class PassiveTrackingService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val stateMachine = RideStateMachine()
     private var locationManager: LocationManager? = null
+    private lateinit var sensorMonitor: MotoHardwareSensorMonitor
     private var isListenerRegistered = false
     private var registeredWithBoost = false
-    private var configWatchJob: Job? = null
     private var watchdogJob: Job? = null
     private var activeRideId: Long? = null
+    private var activeRideStartMs: Long = 0L
     private var lastMovementTimeMs: Long = 0L
+    private var lastCandidateFixMs: Long = 0L
 
-    private val titleFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+    private val titleFormatter = DateTimeFormatter.ofPattern("MM.dd HH:mm")
         .withZone(ZoneId.systemDefault())
 
     private val passiveListener = object : LocationListener {
@@ -120,7 +127,7 @@ class PassiveTrackingService : Service() {
             handleIncomingLocation(location)
         }
 
-        @Deprecated("Required on older Android API 26-28 ROMs to prevent AbstractMethodError")
+        @Deprecated("Required on older Android API 26-28 ROMs")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         override fun onProviderEnabled(provider: String) = Unit
         override fun onProviderDisabled(provider: String) = Unit
@@ -130,9 +137,11 @@ class PassiveTrackingService : Service() {
         super.onCreate()
         createNotificationChannel()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        sensorMonitor = MotoHardwareSensorMonitor(this)
+
         val store = (application as? MotoTraceApp)?.mapConfigStore
         if (store != null) {
-            configWatchJob = serviceScope.launch(Dispatchers.Main) {
+            serviceScope.launch(Dispatchers.Main) {
                 store.config.collect { cfg ->
                     if (isListenerRegistered && cfg.activeGpsBoost != registeredWithBoost) {
                         runCatching { locationManager?.removeUpdates(passiveListener) }
@@ -156,6 +165,7 @@ class PassiveTrackingService : Service() {
             ACTION_FINISH_RIDE -> {
                 serviceScope.launch {
                     sealActiveRideIfNeeded()
+                    syncSensorDutyCycle(System.currentTimeMillis())
                     updateNotification()
                 }
                 return START_STICKY
@@ -222,8 +232,17 @@ class PassiveTrackingService : Service() {
             registeredWithBoost = boost
             isListenerRegistered = true
         } catch (_: Exception) {
-            // Guard against restricted custom ROMs
         }
+    }
+
+    private fun syncSensorDutyCycle(nowMs: Long) {
+        val needImu = when (stateMachine.phase) {
+            RideStateMachine.Phase.CANDIDATE -> true
+            RideStateMachine.Phase.RECORDING ->
+                !stateMachine.isManuallyStarted && (nowMs - activeRideStartMs) in 0..IMU_ACTIVE_VERIFY_WINDOW_MS
+            else -> false
+        }
+        sensorMonitor.setSamplingActive(needImu)
     }
 
     private suspend fun recoverOrForceStart(forceStart: Boolean) {
@@ -237,14 +256,17 @@ class PassiveTrackingService : Service() {
                     RawFix(it.timestampMs, it.lat, it.lon, it.altitudeM, it.speedMps, it.accuracyM)
                 }
                 activeRideId = unfinished.id
+                activeRideStartMs = unfinished.startTimeMs
                 lastMovementTimeMs = unfinished.endTimeMs
                 stateMachine.resumeExistingSession(
                     lastPoint = rawLast,
                     currentlyPaused = unfinished.status == RideStatus.PAUSED
                 )
+                syncSensorDutyCycle(now)
                 _runtimeState.value = _runtimeState.value.copy(
                     phase = stateMachine.phase,
                     activeRideId = unfinished.id,
+                    activeRideStartMs = unfinished.startTimeMs,
                     liveDistanceMeters = unfinished.distanceMeters,
                     liveMaxAltM = unfinished.maxAltitudeM,
                     lastFixLat = lastPt?.lat,
@@ -254,7 +276,6 @@ class PassiveTrackingService : Service() {
                 updateNotification()
                 return
             } else if (unfinished != null) {
-                // Stale unfinished ride (> 2h old) -> seal it cleanly first
                 activeRideId = unfinished.id
                 sealActiveRideIfNeeded()
             }
@@ -266,7 +287,9 @@ class PassiveTrackingService : Service() {
             val seeds = stateMachine.forceManualStart(lastKnown)
             val newId = createNewRideInDb(now, seeds)
             activeRideId = newId
+            activeRideStartMs = now
             lastMovementTimeMs = now
+            syncSensorDutyCycle(now)
             syncRuntimeFromDb(newId)
             updateNotification()
         }
@@ -294,8 +317,9 @@ class PassiveTrackingService : Service() {
     }
 
     private fun handleIncomingLocation(location: Location) {
+        val nowMs = if (location.time > 0L) location.time else System.currentTimeMillis()
         val raw = RawFix(
-            timestampMs = if (location.time > 0L) location.time else System.currentTimeMillis(),
+            timestampMs = nowMs,
             lat = location.latitude,
             lon = location.longitude,
             altitudeM = if (location.hasAltitude() && location.altitude != 0.0) location.altitude else null,
@@ -303,9 +327,15 @@ class PassiveTrackingService : Service() {
             accuracyM = if (location.hasAccuracy()) location.accuracy else 20f
         )
 
+        sensorMonitor.updateCurrentSpeed(raw.speedMps)
+        val verdict = sensorMonitor.currentVerdict(nowMs)
+
         serviceScope.launch {
             val dao = AppDatabase.get(this@PassiveTrackingService).dao()
-            when (val action = stateMachine.onLocationFix(raw)) {
+            val action = stateMachine.onLocationFix(raw, verdict)
+            syncSensorDutyCycle(nowMs)
+
+            when (action) {
                 is StateMachineAction.Ignore -> {
                     _runtimeState.value = _runtimeState.value.copy(
                         phase = stateMachine.phase,
@@ -316,12 +346,28 @@ class PassiveTrackingService : Service() {
                     )
                 }
 
+                is StateMachineAction.RejectedNonMoto -> {
+                    sensorMonitor.clearHistory()
+                    _runtimeState.value = _runtimeState.value.copy(
+                        phase = stateMachine.phase,
+                        candidateMeters = 0.0,
+                        motoConfidence = 0f,
+                        lastRejectedTransport = action.detected,
+                        lastRejectedAtMs = nowMs,
+                        lastSpeedKmh = action.speedKmh,
+                        lastFixLat = raw.lat,
+                        lastFixLon = raw.lon,
+                        lastFixTimeMs = raw.timestampMs
+                    )
+                    updateNotification()
+                }
+
                 is StateMachineAction.BufferingCandidate -> {
+                    lastCandidateFixMs = nowMs
                     _runtimeState.value = _runtimeState.value.copy(
                         phase = stateMachine.phase,
                         candidateMeters = action.displacementMeters,
-                        candidateMotoHits = action.motoSpeedHits,
-                        requiredMotoHits = action.requiredMotoHits,
+                        motoConfidence = action.motoConfidence,
                         lastSpeedKmh = raw.speedMps * 3.6f,
                         lastFixLat = raw.lat,
                         lastFixLon = raw.lon,
@@ -334,7 +380,9 @@ class PassiveTrackingService : Service() {
                     val startMs = action.initialPoints.first().timestampMs
                     val newId = createNewRideInDb(startMs, action.initialPoints)
                     activeRideId = newId
+                    activeRideStartMs = startMs
                     lastMovementTimeMs = action.initialPoints.last().timestampMs
+                    syncSensorDutyCycle(nowMs)
                     syncRuntimeFromDb(newId)
                     updateNotification()
                 }
@@ -366,6 +414,31 @@ class PassiveTrackingService : Service() {
 
                 is StateMachineAction.AutoFinishRide -> {
                     sealActiveRideIfNeeded()
+                    syncSensorDutyCycle(nowMs)
+                    updateNotification()
+                }
+
+                is StateMachineAction.AbortFalsePositiveRide -> {
+                    // Retroactively delete the train/car false-positive ride so history stays pure
+                    val rId = activeRideId
+                    activeRideId = null
+                    activeRideStartMs = 0L
+                    sensorMonitor.clearHistory()
+                    if (rId != null) {
+                        dao.deleteRide(rId)
+                    }
+                    _runtimeState.value = _runtimeState.value.copy(
+                        phase = RideStateMachine.Phase.IDLE,
+                        activeRideId = null,
+                        activeRideStartMs = null,
+                        liveDistanceMeters = 0.0,
+                        liveMaxAltM = 0.0,
+                        candidateMeters = 0.0,
+                        motoConfidence = 0f,
+                        lastRejectedTransport = action.detected,
+                        lastRejectedAtMs = nowMs
+                    )
+                    syncSensorDutyCycle(nowMs)
                     updateNotification()
                 }
             }
@@ -380,7 +453,7 @@ class PassiveTrackingService : Service() {
         for (i in points.indices) {
             val p = points[i]
             if (i > 0) {
-                totalDist += com.mototrace.app.util.CoordTransform.haversineMeters(
+                totalDist += CoordTransform.haversineMeters(
                     points[i - 1].lat, points[i - 1].lon, p.lat, p.lon
                 )
             }
@@ -391,7 +464,7 @@ class PassiveTrackingService : Service() {
         val endMs = points.lastOrNull()?.timestampMs ?: startMs
         val rideId = dao.insertRide(
             RideEntity(
-                title = "摩旅骑行 · ${titleFormatter.format(Instant.ofEpochMilli(startMs))}",
+                title = "摩旅记录 ${titleFormatter.format(Instant.ofEpochMilli(startMs))}",
                 status = RideStatus.RECORDING,
                 startTimeMs = startMs,
                 endTimeMs = endMs,
@@ -460,13 +533,16 @@ class PassiveTrackingService : Service() {
             MediaStorePhotoScanner.scanAndSyncRidePhotos(this, dao, rId)
         }
         activeRideId = null
+        activeRideStartMs = 0L
         stateMachine.resetToIdle()
         _runtimeState.value = _runtimeState.value.copy(
             phase = RideStateMachine.Phase.IDLE,
             activeRideId = null,
+            activeRideStartMs = null,
             liveDistanceMeters = 0.0,
             liveMaxAltM = 0.0,
-            candidateMeters = 0.0
+            candidateMeters = 0.0,
+            motoConfidence = 0f
         )
     }
 
@@ -477,6 +553,7 @@ class PassiveTrackingService : Service() {
         _runtimeState.value = _runtimeState.value.copy(
             phase = stateMachine.phase,
             activeRideId = rideId,
+            activeRideStartMs = ride.startTimeMs,
             liveDistanceMeters = ride.distanceMeters,
             liveMaxAltM = ride.maxAltitudeM,
             candidateMeters = 0.0,
@@ -491,14 +568,31 @@ class PassiveTrackingService : Service() {
         watchdogJob = serviceScope.launch {
             while (isActive) {
                 delay(60_000L)
+                val now = System.currentTimeMillis()
+                // Shut off IMU if candidate stopped receiving fixes for > 3 minutes (e.g. parked/indoors)
+                if (stateMachine.phase == RideStateMachine.Phase.CANDIDATE &&
+                    lastCandidateFixMs > 0L && (now - lastCandidateFixMs) > 180_000L
+                ) {
+                    stateMachine.resetToIdle()
+                    sensorMonitor.setSamplingActive(false)
+                    _runtimeState.value = _runtimeState.value.copy(
+                        phase = RideStateMachine.Phase.IDLE,
+                        candidateMeters = 0.0,
+                        motoConfidence = 0f
+                    )
+                    updateNotification()
+                } else {
+                    syncSensorDutyCycle(now)
+                }
+
                 val rId = activeRideId
                 if (rId != null && lastMovementTimeMs > 0L) {
-                    val idleMs = System.currentTimeMillis() - lastMovementTimeMs
+                    val idleMs = now - lastMovementTimeMs
                     if (idleMs >= IDLE_AUTO_FINISH_MS) {
                         sealActiveRideIfNeeded()
+                        syncSensorDutyCycle(now)
                         updateNotification()
                     } else {
-                        // Periodically sync any newly snapped camera photos during the ride too!
                         val dao = AppDatabase.get(this@PassiveTrackingService).dao()
                         MediaStorePhotoScanner.scanAndSyncRidePhotos(this@PassiveTrackingService, dao, rId)
                     }
@@ -509,6 +603,7 @@ class PassiveTrackingService : Service() {
 
     private fun stopSelfCleanly() {
         watchdogJob?.cancel()
+        sensorMonitor.setSamplingActive(false)
         if (isListenerRegistered) {
             runCatching { locationManager?.removeUpdates(passiveListener) }
             isListenerRegistered = false
@@ -523,10 +618,10 @@ class PassiveTrackingService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "摩旅顺风车轨迹旁听",
+                "MotoTrace 自动骑行监测",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "零额外GPS耗电静默旁听百度/高德导航定位流并自动关联沿途照片"
+                description = "静默识别摩托骑行轨迹并自动关联实拍照片"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
@@ -548,13 +643,12 @@ class PassiveTrackingService : Service() {
 
         val st = _runtimeState.value
         val kmStr = String.format("%.1f km", st.liveDistanceMeters / 1000.0)
-        val altStr = if (st.liveMaxAltM > 0) " · 最高 ${st.liveMaxAltM.toInt()}m" else ""
 
         val (title, text) = when (st.phase) {
-            RideStateMachine.Phase.IDLE -> "🏍️ MotoTrace 顺风车待机中" to "零耗电监听导航 · 识别摩托速度 (>28km/h) 且满 500m 自动建档"
-            RideStateMachine.Phase.CANDIDATE -> "🏍️ 正在识别出行方式..." to "位移 ${st.candidateMeters.toInt()}/500m · 摩托速度特征 ${st.candidateMotoHits}/${st.requiredMotoHits} (过滤单车/步行)"
-            RideStateMachine.Phase.RECORDING -> "🟢 正在记录摩旅轨迹 ($kmStr)" to "随手拍原图将自动钉在路线上$altStr"
-            RideStateMachine.Phase.PAUSED -> "⏸️ 驻车休整中 ($kmStr)" to "继续骑行自动恢复 · 满40分钟自动封存"
+            RideStateMachine.Phase.IDLE -> "MotoTrace 待机监测中" to "6轴姿态 + 被动定位已就绪，骑车出发自动记录"
+            RideStateMachine.Phase.CANDIDATE -> "正在校验摩托姿态..." to "位移 ${st.candidateMeters.toInt()}m · 过滤乘车与轨道交通"
+            RideStateMachine.Phase.RECORDING -> "正在记录骑行 · $kmStr" to "沿途拍照将自动挂载至地图"
+            RideStateMachine.Phase.PAUSED -> "驻车暂停 · $kmStr" to "继续骑行自动恢复 · 满40分钟自动归档"
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -572,7 +666,7 @@ class PassiveTrackingService : Service() {
                 Intent(this, PassiveTrackingService::class.java).setAction(ACTION_FINISH_RIDE),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(0, "结束封存", finishPi)
+            builder.addAction(0, "结束归档", finishPi)
         } else {
             val forceStartPi = PendingIntent.getService(
                 this,
@@ -580,7 +674,7 @@ class PassiveTrackingService : Service() {
                 Intent(this, PassiveTrackingService::class.java).setAction(ACTION_FORCE_START_RIDE),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(0, "立即开录", forceStartPi)
+            builder.addAction(0, "手动开录", forceStartPi)
         }
 
         val stopPi = PendingIntent.getService(
@@ -589,12 +683,13 @@ class PassiveTrackingService : Service() {
             Intent(this, PassiveTrackingService::class.java).setAction(ACTION_STOP_SERVICE),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        builder.addAction(0, "关闭监听", stopPi)
+        builder.addAction(0, "停止", stopPi)
 
         return builder.build()
     }
 
     override fun onDestroy() {
+        sensorMonitor.setSamplingActive(false)
         if (isListenerRegistered) {
             runCatching { locationManager?.removeUpdates(passiveListener) }
             isListenerRegistered = false

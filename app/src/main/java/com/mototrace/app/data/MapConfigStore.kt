@@ -7,65 +7,97 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class BuiltinMapPreset(
     val id: String,
+    val shortTitle: String,
     val label: String,
     val urlTemplate: String,
-    val defaultGcj02: Boolean
+    val defaultGcj02: Boolean,
+    val applyDarkShader: Boolean
 ) {
+    CN_DARK_TELEMETRY(
+        id = "cn_dark",
+        shortTitle = "暗夜机能",
+        label = "暗夜机能路网 (高对比度 · 免Key直连)",
+        urlTemplate = "https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}",
+        defaultGcj02 = true,
+        applyDarkShader = true
+    ),
     CN_FAST_ROAD(
         id = "cn_road",
-        label = "国内高清路网图 (免Key直连 · GCJ-02)",
+        shortTitle = "明亮街景",
+        label = "标准清晰街景 (免Key直连 · GCJ-02)",
         urlTemplate = "https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}",
-        defaultGcj02 = true
+        defaultGcj02 = true,
+        applyDarkShader = false
     ),
     CN_FAST_SAT(
         id = "cn_sat",
-        label = "国内卫星影像图 (免Key直连 · GCJ-02)",
+        shortTitle = "卫星影像",
+        label = "高清卫星地形 (免Key直连 · GCJ-02)",
         urlTemplate = "https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}",
-        defaultGcj02 = true
+        defaultGcj02 = true,
+        applyDarkShader = false
     ),
     OSM_STANDARD(
         id = "osm",
-        label = "OpenStreetMap 国际标准图 (免Key · WGS-84)",
+        shortTitle = "OSM 国际",
+        label = "OpenStreetMap 标准图 (WGS-84)",
         urlTemplate = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        defaultGcj02 = false
+        defaultGcj02 = false,
+        applyDarkShader = true
     ),
     CYCLOSM_TOPO(
         id = "cyclosm",
-        label = "CyclOSM 等高线地形图 (免Key · WGS-84)",
+        shortTitle = "等高地形",
+        label = "CyclOSM 等高线地形图 (WGS-84)",
         urlTemplate = "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png",
-        defaultGcj02 = false
+        defaultGcj02 = false,
+        applyDarkShader = false
     ),
     CUSTOM_BYOK(
         id = "custom",
-        label = "自定义瓦片源 / 个人免费 Key (BYOK)",
+        shortTitle = "自定义源",
+        label = "自定义瓦片 / 个人免费 Key (BYOK)",
         urlTemplate = "",
-        defaultGcj02 = true
+        defaultGcj02 = true,
+        applyDarkShader = false
     )
 }
 
 data class MapTileConfig(
-    val presetId: String = BuiltinMapPreset.CN_FAST_ROAD.id,
+    val presetId: String = BuiltinMapPreset.CN_DARK_TELEMETRY.id,
     val customUrlTemplate: String = "",
     val useGcj02Offset: Boolean = true,
     val activeGpsBoost: Boolean = false
 ) {
+    val activePreset: BuiltinMapPreset
+        get() = BuiltinMapPreset.entries.firstOrNull { it.id == presetId }
+            ?: BuiltinMapPreset.CN_DARK_TELEMETRY
+
     val effectiveUrlTemplate: String
-        get() = when (presetId) {
-            BuiltinMapPreset.CN_FAST_ROAD.id -> BuiltinMapPreset.CN_FAST_ROAD.urlTemplate
-            BuiltinMapPreset.CN_FAST_SAT.id -> BuiltinMapPreset.CN_FAST_SAT.urlTemplate
-            BuiltinMapPreset.OSM_STANDARD.id -> BuiltinMapPreset.OSM_STANDARD.urlTemplate
-            BuiltinMapPreset.CYCLOSM_TOPO.id -> BuiltinMapPreset.CYCLOSM_TOPO.urlTemplate
-            BuiltinMapPreset.CUSTOM_BYOK.id -> customUrlTemplate.ifBlank { BuiltinMapPreset.CN_FAST_ROAD.urlTemplate }
-            else -> BuiltinMapPreset.CN_FAST_ROAD.urlTemplate
+        get() = when (activePreset) {
+            BuiltinMapPreset.CUSTOM_BYOK ->
+                customUrlTemplate.ifBlank { BuiltinMapPreset.CN_DARK_TELEMETRY.urlTemplate }
+            else -> activePreset.urlTemplate
         }
 
     val effectiveGcj02: Boolean
-        get() = when (presetId) {
-            BuiltinMapPreset.CN_FAST_ROAD.id, BuiltinMapPreset.CN_FAST_SAT.id -> true
-            BuiltinMapPreset.OSM_STANDARD.id, BuiltinMapPreset.CYCLOSM_TOPO.id -> false
-            BuiltinMapPreset.CUSTOM_BYOK.id -> useGcj02Offset
-            else -> true
+        get() = when (activePreset) {
+            BuiltinMapPreset.CUSTOM_BYOK -> useGcj02Offset
+            else -> activePreset.defaultGcj02
         }
+
+    val effectiveDarkShader: Boolean
+        get() = activePreset.applyDarkShader
+
+    fun nextQuickStyle(): MapTileConfig {
+        val cycle = listOf(
+            BuiltinMapPreset.CN_DARK_TELEMETRY.id,
+            BuiltinMapPreset.CN_FAST_ROAD.id,
+            BuiltinMapPreset.CN_FAST_SAT.id
+        )
+        val nextIdx = (cycle.indexOf(presetId) + 1) % cycle.size
+        return copy(presetId = cycle[nextIdx])
+    }
 }
 
 class MapConfigStore(context: Context) {
@@ -75,8 +107,11 @@ class MapConfigStore(context: Context) {
     val config: StateFlow<MapTileConfig> = _config.asStateFlow()
 
     private fun load(): MapTileConfig {
+        // Migrate v1 default ("cn_road" if never customized) smoothly or honor saved choice
+        val savedPreset = prefs.getString("preset_id_v2", null)
+            ?: BuiltinMapPreset.CN_DARK_TELEMETRY.id
         return MapTileConfig(
-            presetId = prefs.getString("preset_id", BuiltinMapPreset.CN_FAST_ROAD.id) ?: BuiltinMapPreset.CN_FAST_ROAD.id,
+            presetId = savedPreset,
             customUrlTemplate = prefs.getString("custom_url", "") ?: "",
             useGcj02Offset = prefs.getBoolean("use_gcj02", true),
             activeGpsBoost = prefs.getBoolean("active_gps_boost", false)
@@ -85,7 +120,7 @@ class MapConfigStore(context: Context) {
 
     fun update(newConfig: MapTileConfig) {
         prefs.edit()
-            .putString("preset_id", newConfig.presetId)
+            .putString("preset_id_v2", newConfig.presetId)
             .putString("custom_url", newConfig.customUrlTemplate.trim())
             .putBoolean("use_gcj02", newConfig.useGcj02Offset)
             .putBoolean("active_gps_boost", newConfig.activeGpsBoost)

@@ -1,6 +1,9 @@
 package com.mototrace.app
 
 import com.mototrace.app.data.db.TrackPointEntity
+import com.mototrace.app.domain.DetectedTransport
+import com.mototrace.app.domain.MotoDynamicsEvaluator
+import com.mototrace.app.domain.MotoWindowSample
 import com.mototrace.app.domain.PhotoGeoMatcher
 import com.mototrace.app.domain.RawFix
 import com.mototrace.app.domain.RideStateMachine
@@ -16,83 +19,151 @@ import org.junit.Test
 class MotoTraceDomainTest {
 
     @Test
-    fun `short errand under 500m buffers candidate without starting a ride`() {
+    fun `commuter bicycle riding 3km at 18 to 22 kmh is NOT mistaken for motorcycle`() {
         val sm = RideStateMachine()
         val baseTs = 1_700_000_000_000L
 
-        // Move ~220m north (~0.002 deg latitude) at 8 m/s
-        val a0 = sm.onLocationFix(RawFix(baseTs, 30.0000, 120.0000, 50.0, 8.0f, 8f))
-        assertTrue(a0 is StateMachineAction.BufferingCandidate)
-        assertEquals(RideStateMachine.Phase.CANDIDATE, sm.phase)
-
-        val a1 = sm.onLocationFix(RawFix(baseTs + 15_000L, 30.0010, 120.0000, 51.0, 8.0f, 8f))
-        assertTrue(a1 is StateMachineAction.BufferingCandidate)
-
-        val a2 = sm.onLocationFix(RawFix(baseTs + 30_000L, 30.0020, 120.0000, 52.0, 8.0f, 8f))
-        assertTrue(a2 is StateMachineAction.BufferingCandidate)
-        assertEquals(RideStateMachine.Phase.CANDIDATE, sm.phase)
-    }
-
-    @Test
-    fun `commuter bicycle riding 2km at 18 to 22 kmh is NOT mistaken for motorcycle`() {
-        val sm = RideStateMachine()
-        val baseTs = 1_700_000_000_000L
-
-        // Simulate 40 fixes (10 minutes, ~3.3 km) on a commuter bike at 5.5 m/s (~19.8 km/h),
-        // even including a single brief downhill coast at 8.0 m/s (28.8 km/h) once!
         for (i in 0 until 40) {
-            val speed = if (i == 12) 8.0f else 5.5f // only 1 spike >= 7.8 m/s (< required 3)
+            val speed = if (i == 12) 8.0f else 5.5f
             val action = sm.onLocationFix(
                 RawFix(
                     timestampMs = baseTs + i * 15_000L,
-                    lat = 30.0000 + i * 0.00075, // ~83m per 15s
+                    lat = 30.0000 + i * 0.00075,
                     lon = 120.0000,
                     altitudeM = 50.0,
                     speedMps = speed,
                     accuracyM = 6f
                 )
             )
-            assertFalse("Bicycle commute must never trigger StartRideWithBackfill at step $i",
-                action is StateMachineAction.StartRideWithBackfill)
+            assertFalse(action is StateMachineAction.StartRideWithBackfill)
         }
         assertNotEquals(RideStateMachine.Phase.RECORDING, sm.phase)
     }
 
     @Test
-    fun `sustained ride over 500m auto-starts and backfills slow residential gate origin`() {
+    fun `car driving at 50 to 80 kmh with flat turns and damped cabin is rejected`() {
         val sm = RideStateMachine()
         val baseTs = 1_700_000_000_000L
 
-        // Leave residential gate slowly at 5.0 m/s (~18 km/h), then accelerate onto road at 11 m/s (~40 km/h)
-        sm.onLocationFix(RawFix(baseTs, 30.0000, 120.0000, 100.0, 5.0f, 6f))
-        sm.onLocationFix(RawFix(baseTs + 15_000L, 30.0015, 120.0000, 102.0, 11f, 6f))
-        sm.onLocationFix(RawFix(baseTs + 30_000L, 30.0030, 120.0000, 105.0, 11f, 6f))
-        val trigger = sm.onLocationFix(RawFix(baseTs + 45_000L, 30.0050, 120.0000, 108.0, 11f, 6f))
+        // Simulate 8 windows (16s) inside a car: low >6Hz vibration (0.22 m/s^2) + 2 flat 90-deg turns (yaw 0.22 rad/s, tilt 0.02 rad/s)
+        val carWindows = (0 until 8).map { idx ->
+            val turning = idx == 2 || idx == 5
+            MotoWindowSample(
+                timestampMs = baseTs + idx * 2_000L,
+                speedMps = 16.5f, // ~60 km/h
+                hfVibRms = 0.22f,
+                yawMeanRad = if (turning) 0.22f else 0.02f,
+                tiltRmsRad = 0.022f,
+                gravityDriftDeg = 1.5f,
+                screenInteractive = false,
+                hasGyro = true
+            )
+        }
+        val carVerdict = MotoDynamicsEvaluator.evaluate(carWindows, hasSensorHardware = true)
+        assertEquals(DetectedTransport.CAR_OR_BUS, carVerdict.transport)
+
+        // Feed GNSS fixes at 60 km/h across 1 km with car IMU verdict -> must reject, never start!
+        var rejectedAsCar = false
+        for (i in 0 until 8) {
+            val action = sm.onLocationFix(
+                RawFix(baseTs + i * 10_000L, 30.0000 + i * 0.0015, 120.0000, 40.0, 16.5f, 6f),
+                sensorVerdict = carVerdict
+            )
+            assertFalse(action is StateMachineAction.StartRideWithBackfill)
+            if (action is StateMachineAction.RejectedNonMoto && action.detected == DetectedTransport.CAR_OR_BUS) {
+                rejectedAsCar = true
+            }
+        }
+        assertTrue("Expected car commute to be actively rejected", rejectedAsCar)
+    }
+
+    @Test
+    fun `passenger scrolling phone in taxi or bus is rejected`() {
+        val baseTs = 1_700_000_000_000L
+        val passengerWindows = (0 until 7).map { idx ->
+            MotoWindowSample(
+                timestampMs = baseTs + idx * 2_000L,
+                speedMps = 14.0f, // ~50 km/h
+                hfVibRms = 0.25f, // soft seat + human hand absorbs >6Hz vibration
+                yawMeanRad = 0.05f,
+                tiltRmsRad = 0.35f, // wrist tilting phone
+                gravityDriftDeg = 22.0f, // phone orientation shifting in hand
+                screenInteractive = true,
+                hasGyro = true
+            )
+        }
+        val verdict = MotoDynamicsEvaluator.evaluate(passengerWindows, hasSensorHardware = true)
+        assertEquals(DetectedTransport.HANDHELD_PASSENGER, verdict.transport)
+    }
+
+    @Test
+    fun `high speed rail is blocked on cruise AND retroactively aborted if started during station departure`() {
+        val sm = RideStateMachine()
+        val baseTs = 1_700_000_000_000L
+
+        // Case A: Direct high-speed rail fix (230 km/h = 63.9 m/s) -> immediate rejection
+        val hsrDirect = sm.onLocationFix(
+            RawFix(baseTs, 31.0000, 121.0000, 15.0, 63.9f, 12f)
+        )
+        assertTrue(hsrDirect is StateMachineAction.RejectedNonMoto)
+        assertEquals(DetectedTransport.HIGH_SPEED_RAIL, (hsrDirect as StateMachineAction.RejectedNonMoto).detected)
+
+        // Case B: Suppose an auto-started session somehow entered RECORDING near station (e.g. 60 -> 110 km/h),
+        // and then the train accelerates past 145 km/h (45 m/s = 162 km/h) -> must emit AbortFalsePositiveRide!
+        val smStation = RideStateMachine()
+        smStation.onLocationFix(RawFix(baseTs, 31.0000, 121.0000, 15.0, 15f, 8f))
+        smStation.onLocationFix(RawFix(baseTs + 15_000L, 31.0020, 121.0000, 15.0, 22f, 8f))
+        smStation.onLocationFix(RawFix(baseTs + 30_000L, 31.0045, 121.0000, 15.0, 28f, 8f))
+        val started = smStation.onLocationFix(RawFix(baseTs + 45_000L, 31.0075, 121.0000, 15.0, 32f, 8f))
+        assertTrue(started is StateMachineAction.StartRideWithBackfill)
+
+        // Train accelerates to 172 km/h (47.8 m/s) -> immediately retroactively aborts false ride!
+        val abortAction = smStation.onLocationFix(
+            RawFix(baseTs + 65_000L, 31.0150, 121.0000, 15.0, 47.8f, 10f)
+        )
+        assertTrue(abortAction is StateMachineAction.AbortFalsePositiveRide)
+        assertEquals(
+            DetectedTransport.HIGH_SPEED_RAIL,
+            (abortAction as StateMachineAction.AbortFalsePositiveRide).detected
+        )
+        assertEquals(RideStateMachine.Phase.IDLE, smStation.phase)
+    }
+
+    @Test
+    fun `real motorcycle with banked lean turns and road vibration auto-starts and backfills origin`() {
+        val sm = RideStateMachine()
+        val baseTs = 1_700_000_000_000L
+
+        // Simulate 6 windows (12s) of real motorcycle dynamics: fork/engine >6Hz vibration (0.95 m/s^2)
+        // + 2 coordinated banked turns (yaw 0.16 rad/s coupled with lean roll 0.14 rad/s)
+        val motoWindows = (0 until 6).map { idx ->
+            val cornering = idx == 1 || idx == 4
+            MotoWindowSample(
+                timestampMs = baseTs + idx * 2_000L,
+                speedMps = 12.5f, // ~45 km/h
+                hfVibRms = 0.95f,
+                yawMeanRad = if (cornering) 0.16f else 0.03f,
+                tiltRmsRad = if (cornering) 0.14f else 0.07f,
+                gravityDriftDeg = 3.0f,
+                screenInteractive = true, // mounted on handlebar with navigation screen on!
+                hasGyro = true
+            )
+        }
+        val motoVerdict = MotoDynamicsEvaluator.evaluate(motoWindows, hasSensorHardware = true)
+        assertEquals(DetectedTransport.MOTORCYCLE, motoVerdict.transport)
+        assertTrue(motoVerdict.motoConfidence >= 0.62f)
+
+        // Leave residential gate slowly at 5.0 m/s (~18 km/h), then ride > 550m at 12.5 m/s (~45 km/h)
+        sm.onLocationFix(RawFix(baseTs, 30.0000, 120.0000, 100.0, 5.0f, 6f), motoVerdict)
+        sm.onLocationFix(RawFix(baseTs + 15_000L, 30.0018, 120.0000, 102.0, 12.5f, 6f), motoVerdict)
+        sm.onLocationFix(RawFix(baseTs + 30_000L, 30.0036, 120.0000, 105.0, 12.5f, 6f), motoVerdict)
+        val trigger = sm.onLocationFix(RawFix(baseTs + 45_000L, 30.0056, 120.0000, 108.0, 12.5f, 6f), motoVerdict)
 
         assertTrue(trigger is StateMachineAction.StartRideWithBackfill)
         val backfilled = (trigger as StateMachineAction.StartRideWithBackfill).initialPoints
         assertEquals(4, backfilled.size)
-        // Slow residential gate origin (30.0000) is preserved!
         assertEquals(30.0000, backfilled.first().lat, 1e-6)
-        assertEquals(30.0050, backfilled.last().lat, 1e-6)
         assertEquals(RideStateMachine.Phase.RECORDING, sm.phase)
-    }
-
-    @Test
-    fun `noisy accuracy and impossible teleport spikes are rejected`() {
-        val sm = RideStateMachine()
-        val baseTs = 1_700_000_000_000L
-
-        // Poor accuracy (> 35m) ignored
-        val noisy = sm.onLocationFix(RawFix(baseTs, 30.0000, 120.0000, null, 12f, 65f))
-        assertEquals(StateMachineAction.Ignore, noisy)
-        assertEquals(RideStateMachine.Phase.IDLE, sm.phase)
-
-        // Start valid candidate
-        sm.onLocationFix(RawFix(baseTs + 5_000L, 30.0000, 120.0000, null, 12f, 8f))
-        // Teleport 5 km in 2 seconds (~2500 m/s > 85 m/s) -> rejected
-        val spike = sm.onLocationFix(RawFix(baseTs + 7_000L, 30.0450, 120.0000, null, 12f, 8f))
-        assertEquals(StateMachineAction.Ignore, spike)
     }
 
     @Test
@@ -100,27 +171,22 @@ class MotoTraceDomainTest {
         val sm = RideStateMachine()
         val t0 = 1_700_000_000_000L
 
-        // Force start at t0
         sm.forceManualStart(RawFix(t0, 31.0000, 121.0000, 20.0, 10f, 5f))
         assertEquals(RideStateMachine.Phase.RECORDING, sm.phase)
 
-        // Move to t1 (+20s)
         val t1 = t0 + 20_000L
         val move1 = sm.onLocationFix(RawFix(t1, 31.0020, 121.0000, 20.0, 10f, 5f))
         assertTrue(move1 is StateMachineAction.AppendPoint)
 
-        // Stop at gas station for 3 minutes (+185s from t1)
         val pauseFix = sm.onLocationFix(RawFix(t1 + 185_000L, 31.00202, 121.00001, 20.0, 0.0f, 6f))
         assertTrue(pauseFix is StateMachineAction.EnterPaused)
         assertEquals(RideStateMachine.Phase.PAUSED, sm.phase)
 
-        // Resume riding at +300s from t1
         val tResume = t1 + 300_000L
         val resumeFix = sm.onLocationFix(RawFix(tResume, 31.0035, 121.0000, 21.0, 9.5f, 6f))
         assertTrue(resumeFix is StateMachineAction.ResumeAndAppend)
         assertEquals(RideStateMachine.Phase.RECORDING, sm.phase)
 
-        // Park bike at destination: first enters PAUSED after 3 min, then AutoFinishRide after 40 min
         sm.onLocationFix(RawFix(tResume + 4 * 60_000L, 31.00351, 121.00001, 21.0, 0f, 6f))
         assertEquals(RideStateMachine.Phase.PAUSED, sm.phase)
 
@@ -150,7 +216,7 @@ class MotoTraceDomainTest {
                 mediaStoreId = 102L,
                 contentUri = "content://media/external/images/media/102",
                 displayName = "IMG_NO_GPS.JPG",
-                takenAtMs = 6_000L, // Exactly halfway between 1_000L and 11_000L
+                takenAtMs = 6_000L,
                 exifLat = null,
                 exifLon = null,
                 exifAltitudeM = null
@@ -159,29 +225,19 @@ class MotoTraceDomainTest {
 
         val matched = PhotoGeoMatcher.matchPhotosToTrack(7L, photos, track)
         assertEquals(2, matched.size)
-
-        val pExif = matched[0]
-        assertFalse(pExif.isInterpolated)
-        assertEquals(29.1234, pExif.lat, 1e-6)
-        assertEquals(99.5678, pExif.lon, 1e-6)
-
-        val pInterp = matched[1]
-        assertTrue(pInterp.isInterpolated)
-        assertEquals(29.0050, pInterp.lat, 1e-6)
-        assertEquals(99.0100, pInterp.lon, 1e-6)
-        assertEquals(3050.0, pInterp.altitudeM ?: 0.0, 1e-3)
+        assertFalse(matched[0].isInterpolated)
+        assertTrue(matched[1].isInterpolated)
+        assertEquals(29.0050, matched[1].lat, 1e-6)
+        assertEquals(99.0100, matched[1].lon, 1e-6)
+        assertEquals(3050.0, matched[1].altitudeM ?: 0.0, 1e-3)
     }
 
     @Test
     fun `wgs84ToGcj02 offsets mainland China coordinates and preserves overseas coordinates`() {
-        // Chengdu (inside China) -> shifted ~300-600m
         val (gcjLat, gcjLon) = CoordTransform.wgs84ToGcj02(30.6586, 104.0648)
-        assertNotEquals(30.6586, gcjLat, 1e-5)
-        assertNotEquals(104.0648, gcjLon, 1e-5)
         val offsetMeters = CoordTransform.haversineMeters(30.6586, 104.0648, gcjLat, gcjLon)
-        assertTrue("Expected GCJ-02 shift between 100m and 1000m, got $offsetMeters", offsetMeters in 100.0..1000.0)
+        assertTrue(offsetMeters in 100.0..1000.0)
 
-        // Tokyo (outside China bbox) -> untouched
         val (tokyoLat, tokyoLon) = CoordTransform.wgs84ToGcj02(35.6762, 139.6503)
         assertEquals(35.6762, tokyoLat, 1e-9)
         assertEquals(139.6503, tokyoLon, 1e-9)

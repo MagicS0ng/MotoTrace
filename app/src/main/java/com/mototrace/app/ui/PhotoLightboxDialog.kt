@@ -8,7 +8,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -17,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,7 +34,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val lbTimeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+private val lbTimeFmt = DateTimeFormatter.ofPattern("yyyy.MM.dd  HH:mm")
     .withZone(ZoneId.systemDefault())
 
 @Composable
@@ -51,63 +56,23 @@ fun PhotoLightboxDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xF2090D16))
-                .systemBarsPadding(),
-            verticalArrangement = Arrangement.SpaceBetween
+                .background(Color(0xFA06090F))
+                .systemBarsPadding()
         ) {
-            // Top bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${current.displayName}  (${pagerState.currentPage + 1}/${photos.size})",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                    val altText = current.altitudeM?.let { " · ⛰️ 海拔 ${it.toInt()} m" } ?: ""
-                    val srcTag = if (current.isInterpolated) " · 🕒 轨迹时间插值" else " · 📍 相机EXIF"
-                    Text(
-                        text = "📅 ${lbTimeFmt.format(Instant.ofEpochMilli(current.takenAtMs))}$altText$srcTag",
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 12.sp
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { onLocateOnMap(current) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text("📍 定位", color = Color(0xFF38BDF8), fontSize = 12.sp)
-                    }
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text("✕", color = Color.White, fontSize = 13.sp)
-                    }
-                }
-            }
-
-            // Center Pager
+            // Full-bleed swipeable pager
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                    .fillMaxSize()
+                    .padding(vertical = 64.dp)
             ) { page ->
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(12.dp),
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     AsyncImage(
@@ -116,18 +81,84 @@ fun PhotoLightboxDialog(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
                     )
                 }
             }
 
-            // Bottom Thumbnail Filmstrip
+            // Minimalist top HUD bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "${pagerState.currentPage + 1} / ${photos.size}",
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    )
+                    val altMeta = current.altitudeM?.let { "  ·  ${it.toInt()} m" } ?: ""
+                    val srcMeta = if (current.isInterpolated) "  ·  轨迹插值" else "  ·  原图GPS"
+                    Text(
+                        text = "${lbTimeFmt.format(Instant.ofEpochMilli(current.takenAtMs))}$altMeta$srcMeta",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        onClick = { onLocateOnMap(current) },
+                        shape = RoundedCornerShape(50),
+                        color = Color(0x26FFFFFF),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x22FFFFFF))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MyLocation,
+                                contentDescription = "定位",
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text("地图定位", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x26FFFFFF))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "关闭",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // Bottom filmstrip
             if (photos.size > 1) {
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                 ) {
                     itemsIndexed(photos) { idx, ph ->
                         val selected = idx == pagerState.currentPage
@@ -136,11 +167,11 @@ fun PhotoLightboxDialog(
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(54.dp)
+                                .size(if (selected) 52.dp else 46.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .border(
                                     width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) Color(0xFF38BDF8) else Color(0x44FFFFFF),
+                                    color = if (selected) Color(0xFFF59E0B) else Color(0x28FFFFFF),
                                     shape = RoundedCornerShape(8.dp)
                                 )
                                 .clickable {
