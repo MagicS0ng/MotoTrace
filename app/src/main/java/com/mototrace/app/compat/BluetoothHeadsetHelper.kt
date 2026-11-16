@@ -201,8 +201,16 @@ class BluetoothHeadsetHelper(
     fun refreshActiveState() {
         val cfg = configStore.config.value
         val selectedKeys = cfg.selectedHeadsetKeys
+        val prev = _state.value
         if (!cfg.enableBluetoothAssist || selectedKeys.isEmpty()) {
-            _state.value = HeadsetRuntimeState()
+            val cleared = HeadsetRuntimeState()
+            if (prev != cleared) {
+                DiagnosticLogManager.log(
+                    "BT",
+                    "Headset gate inactive (btExclusive=${cfg.enableBluetoothAssist}, selectedCount=${selectedKeys.size})"
+                )
+            }
+            _state.value = cleared
             return
         }
 
@@ -220,7 +228,6 @@ class BluetoothHeadsetHelper(
             }
         }
 
-        val prev = _state.value
         val nowConnected = matchedEndpoint != null
         val disconnectedAt = if (prev.isSelectedHeadsetConnected && !nowConnected) {
             System.currentTimeMillis()
@@ -228,11 +235,32 @@ class BluetoothHeadsetHelper(
             prev.lastSelectedDisconnectedAtMs
         }
 
-        _state.value = HeadsetRuntimeState(
+        val next = HeadsetRuntimeState(
             isSelectedHeadsetConnected = nowConnected,
             connectedDeviceName = matchedEndpoint?.displayName,
             lastSelectedDisconnectedAtMs = disconnectedAt
         )
+        if (prev.isSelectedHeadsetConnected != next.isSelectedHeadsetConnected ||
+            prev.connectedDeviceName != next.connectedDeviceName
+        ) {
+            val routeSummary = activeEndpoints.joinToString("; ") {
+                "${it.displayName}(${DiagnosticLogManager.maskDeviceKey(it.macKey)},types=${it.routeTypes})"
+            }.ifEmpty { "none" }
+            DiagnosticLogManager.log(
+                "BT",
+                "Selected headset state -> connected=$nowConnected, device=${next.connectedDeviceName ?: "-"}, activeBtRoutes=[$routeSummary]"
+            )
+        }
+        _state.value = next
+    }
+
+    fun describeDiagnosticSnapshot(): String {
+        val activeEndpoints = queryActiveBluetoothAudioEndpoints()
+        val routes = activeEndpoints.joinToString("; ") {
+            "${it.displayName}(${DiagnosticLogManager.maskDeviceKey(it.macKey)},types=${it.routeTypes})"
+        }.ifEmpty { "none" }
+        val st = _state.value
+        return "selectedConnected=${st.isSelectedHeadsetConnected}(${st.connectedDeviceName ?: "-"}), activeBtAudioRoutes=[$routes]"
     }
 
     private fun queryActiveBluetoothAudioEndpoints(): List<ActiveBtAudioEndpoint> {

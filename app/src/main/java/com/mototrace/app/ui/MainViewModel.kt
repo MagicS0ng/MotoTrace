@@ -1,8 +1,14 @@
 package com.mototrace.app.ui
 
 import android.app.Application
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import coil.imageLoader
+import coil.memory.MemoryCache
 import com.mototrace.app.MotoTraceApp
 import com.mototrace.app.R
 import com.mototrace.app.data.MapTileConfig
@@ -10,16 +16,37 @@ import com.mototrace.app.data.MediaStorePhotoScanner
 import com.mototrace.app.data.RideExporter
 import com.mototrace.app.data.db.AppDatabase
 import com.mototrace.app.data.db.RideEntity
+import com.mototrace.app.data.db.RideMusicSegmentEntity
 import com.mototrace.app.data.db.RidePhotoEntity
 import com.mototrace.app.data.db.TrackPointEntity
+import com.mototrace.app.domain.MediaPresenceState
 import com.mototrace.app.service.PassiveTrackingService
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 
+@OptIn(FlowPreview::class)
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val dao = AppDatabase.get(app).dao()
     private val mapStore = (app as MotoTraceApp).mapConfigStore
+    private val photoSyncMutex = Mutex()
+    private val errorProbeCooldownMs = ConcurrentHashMap<Long, Long>()
+
+    private val reconcileSignal = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+
+    private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            reconcileSignal.tryEmit(Unit)
+        }
+    }
 
     val runtimeState = PassiveTrackingService.runtimeState
     val tileConfig = mapStore.config
@@ -36,8 +63,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val allPhotos: StateFlow<List<RidePhotoEntity>> = dao.observeAllPhotos()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val allMusicSegments: StateFlow<List<RideMusicSegmentEntity>> = dao.observeAllMusicSegments()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            MediaStorePhotoScanner.prunedUrisFlow.collect { uris ->
+                evictMapPhotoThumbnails(uris)
+                val memCache = getApplication<Application>().imageLoader.memoryCache
+                if (memCache != null) {
+                    uris.forEach { uri -> memCache.remove(MemoryCache.Key(uri)) }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            reconcileSignal
+                .debounce(320L)
+                .collect {
+                    val context = getApplication<Application>()
+                    photoSyncMutex.withLock {
+                        MediaStorePhotoScanner.reconcileAllIndexedPhotos(context, dao)
+                    }
+                }
+        }
+
+        runCatching {
+            app.contentResolver.registerContentObserver(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                true,
+                mediaObserver
+            )
+        }
+
+        reconcilePhotosWithGallery()
+    }
+
+    override fun onCleared() {
+        runCatching {
+            getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
+        }
+        super.onCleared()
+    }
 
     fun selectRide(rideId: Long?) {
         _selectedRideId.value = rideId
@@ -47,11 +117,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         mapStore.update(config)
     }
 
+    fun reconcilePhotosWithGallery() {
+        errorProbeCooldownMs.clear()
+        reconcileSignal.tryEmit(Unit)
+    }
+
+    fun onPhotoLoadError(photo: RidePhotoEntity) {
+        val now = System.currentTimeMillis()
+        val prev = errorProbeCooldownMs[photo.mediaStoreId]
+        if (prev != null && (now - prev) < 15_000L) return
+        errorProbeCooldownMs[photo.mediaStoreId] = now
+
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val state = photoSyncMutex.withLock {
+                MediaStorePhotoScanner.verifyAndPrunePhotoOnReadError(app, dao, photo)
+            }
+            if (state == MediaPresenceState.DELETED_OR_TRASHED) {
+                errorProbeCooldownMs.remove(photo.mediaStoreId)
+            }
+        }
+    }
+
     fun rescanPhotosForRide(rideId: Long) {
         viewModelScope.launch {
             val app = getApplication<Application>()
-            val count = MediaStorePhotoScanner.scanAndSyncRidePhotos(app, dao, rideId)
+            val count = photoSyncMutex.withLock {
+                MediaStorePhotoScanner.scanAndSyncRidePhotos(app, dao, rideId)
+            }
             _toastMessage.tryEmit(app.getString(R.string.toast_photos_synced, count))
+        }
+    }
+
+    fun rescanPhotosForAllRides() {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val total = photoSyncMutex.withLock {
+                var sum = 0
+                dao.observeAllRides().first().forEach { ride ->
+                    sum += MediaStorePhotoScanner.scanAndSyncRidePhotos(app, dao, ride.id)
+                }
+                sum
+            }
+            _toastMessage.tryEmit(app.getString(R.string.toast_photos_synced, total))
         }
     }
 
@@ -89,12 +197,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportGpx(rideId: Long) {
         viewModelScope.launch {
             RideExporter.exportRideGpxAndShare(getApplication(), dao, rideId)
-        }
-    }
-
-    fun exportBlogJson(rideId: Long) {
-        viewModelScope.launch {
-            RideExporter.exportHugoBlogJsonAndShare(getApplication(), dao, rideId)
         }
     }
 }

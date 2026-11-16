@@ -1,103 +1,100 @@
 # MotoTrace
 
-**Zero-Battery Passive Motorcycle Track & Photo Map Recorder for Android (Zero-GMS / Open Source / BYOK)**
+简体中文 | [English](README.en.md)
 
-MotoTrace 是一个专为摩旅骑士设计的开源 Android 客户端。它利用 Android 原生底层 **`LocationManager.PASSIVE_PROVIDER`（被动定位监听）** 搭导航软件的定位便车，在不额外唤醒 GPS 硬件（待机近乎 **0% 额外耗电**）的前提下，结合**可配置的头盔蓝牙辅助识别、无通知栏依赖的地图保活感知与 6 轴姿态频谱算法**，全自动完成**摩旅轨迹创建、暂停、恢复、归档**，并将旅途中随手拍摄的系统相册原图精准 **Pin 到轨迹地图对应弯道/垭口** 上。
+## 项目是什么
 
----
+MotoTrace 是一款面向摩旅的 Android 应用，将骑行路线、沿途照片和当时播放的歌曲信息关联到地图上。希望在很久以后，你仍能通过这些记录，想起那段路上的风景与音乐。
 
-## 核心特性 (`v0.3.0`)
+应用支持手动记录、实验性的自动骑行识别、历史行程回看和 GPX 导出。照片来自系统相册，歌曲信息来自可访问的媒体会话；这些功能需要相应权限。地图由 MapLibre 渲染。
 
-### 1. 四维可配置融合识别引擎（告别单车、汽车、高铁误触与低速漏录）
-手表或纯 GPS 测速算法极易把拥堵路段的低速摩托误判为自行车，或把汽车/高铁误判为摩托。MotoTrace 采用四层物理与上下文信号融合（辅助项均可在偏好设置中自由开关）：
-- **头盔蓝牙辅助识别（可配置 · 零品牌名硬编码）**：用户从系统已配对蓝牙列表中勾选自己的头盔耳机（以硬件 `MAC` 地址为唯一标识，重命名蓝牙别名亦不失效；完全基于蓝牙技术联盟 **Bluetooth SIG `BluetoothClass` 设备大类/子类 + `SDP` 服务协议 `UUID`（`HSP/HFP/A2DP/LE Audio`）+ 系统音频路由类型**判定设备属性，不硬编码任何品牌字符串；若勾选了车载音响/手表/音箱/外设等非耳机协议设备，自动弹出**「这台设备可能不是您的蓝牙耳机，是否确认？」**二次确认）。基于 `AudioManager.registerAudioDeviceCallback` 事件驱动（**0% 待机耗电**）：连上选定头盔耳机后，即便在市区 `17–25 km/h` 蠕行，位移满 **`200m`** 即可精准建档；停车摘盔关机后 **`8 分钟`** 自动提前归档！
-- **免通知栏地图保活感知（可配置 · 动态包名发现）**：即便用户彻底关闭了导航软件的通知栏权限并在后台运行，MotoTrace 仍能通过标准系统特征感知导航状态（不硬编码任何第三方地图包名）：
-  1. `AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` 导航专属播报音频流监听（零权限、事件驱动）；
-  2. `PASSIVE_PROVIDER` 硬件 `~1 Hz` 卫星定位保活脉冲节律检测（零权限）；
-  3. 可选 `UsageEvents.Event.FOREGROUND_SERVICE_START` 内核前台服务检测（通过系统 `PackageManager` 标准 `geo:` 协议与 `CATEGORY_MAPS` 动态发现本机已安装的任意地图软件）。
-- **6 轴 IMU 压弯倾角 + SHL 踏频滤波**：仅在疑似骑行窗口按需唤醒陀螺仪与加速度计，解算**两轮压弯倾角耦合度**（区分四轮汽车平转弯）、**`> 6.4 Hz` 车架高频路感**（区分高铁平滑轨道与手持刷手机乘客），以及参考开源交通模式识别数据集（SHL Dataset）的 **`0.5–2.5 Hz` 单车踩踏节律滤波**。
-- **轨道交通极速熔断与回溯清理**：对 `> 140 km/h` 高铁巡航直接拦截；即使列车从站台低速出站短暂触发缓冲或记录，加速突破阈值后也会立即**回溯销毁误触记录**，绝不污染摩旅路书。
+## 界面展示
 
-### 2. 全屏黑曜石机能风（Obsidian Telemetry）空间地图交互
-- **100% 全屏沉浸画布**：内置 GPU 硬件加速暗夜机能路网着色器、明亮街景、高清卫星影像（国内免 Key 直连秒开）与 `BYOK` 自定义瓦片源（支持实时 `GCJ-02` 纠偏渲染，底层数据库始终保存纯净硬件 `WGS-84` 坐标）。
-- **极简悬浮 HUD 与两段式抽屉**：磨砂玻璃胶囊实时指示监测/蓝牙状态，等宽对齐数字（`tnum`）呈现里程、最高海拔与沿途实拍，历史路书卡片内嵌实拍缩略图画廊。
+界面展示使用示例行程数据。
 
-### 3. 随手拍相册自动 Pin 图 (`MediaStore` + 时间戳插值兜底)
-- 骑行中无需打开 MotoTrace 拍照——直接用系统原生相机抓拍即可。
-- 结合 `MediaStore.setRequireOriginal(uri)`（Android 10+ 合法读取未脱敏原图）与 `ExifInterface` 提取照片精确拍摄时间、经纬度及海拔。
-- **冷启动丢星兜底**：若抓拍瞬间相机尚未完成 GPS 锁星（无 EXIF 坐标），`PhotoGeoMatcher` 会根据拍摄时间戳在轨迹点序列上进行**二分查找 + 线性插值**，依然能把照片精准钉在当时的弯道或山顶上。
+| 行程总览 | 行程详情 | 卫星地图 |
+| --- | --- | --- |
+| [![行程总览](docs/images/journey-overview.png)](docs/images/journey-overview.png) | [![行程详情与海拔曲线](docs/images/ride-detail.png)](docs/images/ride-detail.png) | [![卫星地图样式](docs/images/map-styles.png)](docs/images/map-styles.png) |
 
-### 4. Android 8.0–15+ 全版本保活与 100% 数据主权
-- 覆盖 `minSdk = 26`（Android 8.0）至 `targetSdk = 35`（Android 15+），内置**三星 One UI、小米 HyperOS、vivo OriginOS、OPPO ColorOS、荣耀 MagicOS / 华为 HarmonyOS** 电池无限制白名单向导。
-- 支持一键导出 **GPX 1.1 标准轨迹**（兼容佳明、两步路、行者、Google Earth）与 **Hugo 独立博客地图 JSON**。
+## 如何构建
 
----
+准备 JDK 21 和 Android SDK Platform 35。可以使用 Android Studio 打开项目，在 SDK Manager 中安装所需 SDK，然后完成 Gradle 同步。
 
-## Roadmap（后期规划）
+命令行构建时，将 `JAVA_HOME` 指向 JDK，并在项目根目录的 `local.properties` 中配置本机 SDK 路径：
 
-- [ ] **摩旅 BGM 时空胶囊（Ride Soundtrack）**：
-  骑行途中无需录制任何原始音频（零体积膨胀、零版权负担），通过系统媒体会话元数据（`MediaSession` / 蓝牙 `AVRCP` 曲目信息）静默记录当时耳机里正在播放的 **`歌名 + 歌手 + 播放时间戳 + 途经经纬度与海拔`**。未来回顾某段国道或垭口轨迹、点开沿途照片时，卡片同步浮现*「途经折多山垭口 (4298m) · 正在听：xxx」*，支持按路线一键生成专属摩旅歌单并随 Hugo 博客 JSON 一起导出。
-- [ ] **压弯倾角与海拔速度热力轨迹染色**：支持在地图上按实时海拔梯度或弯道速度切换轨迹渐变色带。
-- [ ] **运动相机（Insta360 / DJI Action）导图时间轴对齐**：针对相机快慢几分钟的系统时钟偏差提供一键时间轴微调重匹配。
-
----
-
-## 项目架构
-
-```text
-MotoTrace/
-├── app/src/main/java/com/mototrace/app/
-│   ├── MotoTraceApp.kt                     # Application、蓝牙与导航保活监听器初始化
-│   ├── MainActivity.kt                     # 全屏空间地图 HUD 与两段式路书抽屉
-│   ├── compat/
-│   │   ├── BluetoothHeadsetHelper.kt       # 可配置头盔蓝牙选择、非耳机设备提醒与 0% 耗电连接监听
-│   │   ├── NavigationKeepAliveDetector.kt  # 免通知栏地图语音流 / 1Hz GNSS / 内核前台服务感知
-│   │   ├── PermissionCompatHelper.kt       # Android 8.0 - 15+ 分级运行时权限兼容
-│   │   └── RomKeepAliveHelper.kt           # One UI / 国产定制 ROM 省电白名单向导
-│   ├── data/
-│   │   ├── MapConfigStore.kt               # 底图预设、BYOK 瓦片、蓝牙与导航感知开关存储
-│   │   ├── MediaStorePhotoScanner.kt       # MediaStore + setRequireOriginal + EXIF 原图扫描器
-│   │   ├── RideExporter.kt                 # GPX 1.1 & Hugo Blog JSON 导出器
-│   │   └── db/                             # Room 数据库 (rides, track_points, ride_photos)
-│   ├── domain/
-│   │   ├── MotoSensorAnalyzer.kt           # 6 轴 IMU 压弯倾角、车架震动频谱与 SHL 单车踏频滤波
-│   │   ├── RideStateMachine.kt             # 多源置信度融合自动建档/暂停/恢复/回溯纠错状态机
-│   │   └── PhotoGeoMatcher.kt              # EXIF 坐标绑定 + 轨迹时间戳二分线性插值算法
-│   ├── service/
-│   │   └── PassiveTrackingService.kt       # 零 GMS PASSIVE 前台服务与动态传感器占空比调度
-│   ├── ui/
-│   │   ├── MotoMapView.kt                  # GPU 暗夜着色瓦片、琥珀轨迹光晕与实拍聚合画框
-│   │   ├── PhotoLightboxDialog.kt          # 全屏照片预览与一键地图定位 Lightbox
-│   │   ├── SettingsSheet.kt                # 底图切换、头盔蓝牙勾选、导航保活与后台保活面板
-│   │   └── MainViewModel.kt                # 响应式 UI 状态流管理
-│   └── util/
-│       └── CoordTransform.kt               # Haversine 球面距离与 WGS-84 -> GCJ-02 转换
-└── app/src/test/java/com/mototrace/app/
-    └── MotoTraceDomainTest.kt              # 多模态状态机、蓝牙辅助、踏频滤波与照片插值单元测试
+```properties
+sdk.dir=/absolute/path/to/Android/sdk
 ```
 
----
-
-## 本地构建与运行
-
-### 环境要求
-- **Android Studio Ladybug (2024.2+)** 或更高版本（内置 JDK 17 / JDK 21）
-- **Android SDK Platform 35**
-
-### 命令行编译 Debug APK 与运行单元测试
+默认地图源无需申请 Key；如需更换服务，先按下方说明获取访问地址并配置，再在项目根目录运行：
 
 ```bash
-cd ~/MotoTrace
-
-# 运行全部领域单元测试 + 构建 Debug 安装包
-./gradlew testDebugUnitTest assembleDebug
+./gradlew assembleDebug
 ```
 
-构建产物位于：
-`app/build/outputs/apk/debug/app-debug.apk`
+Windows 使用 `gradlew.bat assembleDebug`。APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`，当前构建面向 Android 8.0 及以上的 `arm64-v8a` 设备或模拟器。
 
----
+运行单元测试与静态检查：
 
-## 开源协议
+```bash
+./gradlew testDebugUnitTest lintDebug
+```
 
-本项目基于 [MIT License](LICENSE) 开源。欢迎摩友提交 Issue 与 Pull Request！
+## 如何获取地图访问
+
+### 默认服务 OpenFreeMap
+
+项目默认使用 OpenFreeMap。其公共服务无需注册账号或申请 API Key，可以直接使用官方样式地址，见 [OpenFreeMap 官网](https://openfreemap.org/) 和 [接入指南](https://openfreemap.org/quick_start/)。
+
+```text
+https://tiles.openfreemap.org/styles/liberty
+https://tiles.openfreemap.org/styles/dark
+```
+
+保留默认地图时，不需要额外申请服务。
+
+### 其他服务
+
+也可使用 MapTiler 等兼容 MapLibre 的服务，按其[官方文档](https://docs.maptiler.com/guides/developer/credentials/api-key/)申请 Key 和获取地图地址。现有高德预设使用瓦片直连；[高德 Android SDK 的 Key](https://developer.amap.com/api/maps-sdk-for-android/guide/create-project/get-key)需要单独接入 SDK，不能直接用于这些地址。
+
+### 拿到访问地址后的配置
+
+默认值集中在 [map.defaults.properties](map.defaults.properties)。无需修改 Kotlin 源码：在项目根目录新建 `map.local.properties`，只填写需要覆盖的字段，例如：
+
+```properties
+MAP_LIGHT_STYLE_URL=https://your-provider.example/light/style.json?key={key}
+MAP_DARK_STYLE_URL=https://your-provider.example/dark/style.json?key={key}
+MAP_POSITRON_STYLE_URL=https://your-provider.example/minimal/style.json?key={key}
+MAP_API_KEY=your-key
+MAP_VECTOR_GCJ02=false
+```
+
+把示例地址替换为服务商提供的真实地址。`{key}` 会在构建时替换为经过 URL 编码的 `MAP_API_KEY`；也可以直接填写完整访问地址。
+
+| 配置项 | 用途 |
+| --- | --- |
+| `MAP_LIGHT_STYLE_URL` / `MAP_DARK_STYLE_URL` / `MAP_POSITRON_STYLE_URL` | 浅色、深色、极简地图的 MapLibre 样式 JSON 地址 |
+| `MAP_VECTOR_GCJ02` | 三种矢量样式及自动模式的坐标系；WGS-84 为 `false`，GCJ-02 为 `true`，三个样式需一致 |
+| `MAP_SATELLITE_TILE_URL` / `MAP_SATELLITE_LABEL_URL` | 卫星底图与路网标注的 XYZ 地址；标注地址可置空，二者需使用同一坐标系 |
+| `MAP_SATELLITE_GCJ02` | 卫星图坐标系 |
+| `MAP_ROAD_TILE_URL` / `MAP_ROAD_GCJ02` | 道路 XYZ 地址及坐标系 |
+| `MAP_TILE_SUBDOMAINS` | 栅格地址中 `{s}` 的替换列表，逗号分隔，默认 `1,2,3,4`；无 `{s}` 时忽略 |
+| `MAP_DEFAULT_PRESET` | 首次使用的预设，默认 `vector_auto`；其他可选 ID 见默认配置文件 |
+
+栅格地址需保留 `{z}`、`{x}`、`{y}`。当前栅格渲染采用 `tileSize=256`、源最大缩放级别 18；其他规格可通过服务商的样式 JSON 接入。
+
+同名配置的优先级：**Gradle `-P` 参数 > 环境变量 > `map.local.properties` > `map.defaults.properties`**。例如：
+
+```bash
+./gradlew assembleDebug -PMAP_DEFAULT_PRESET=vector_dark
+```
+
+保存配置后重新构建 APK。已有安装会保留用户选择的预设和自定义地址；更改构建默认预设不会覆盖它们，但内置预设会使用新编译的地图地址和坐标系。
+
+`map.local.properties` 已被 Git 忽略，个人 Key 不应写入默认配置或提交到公开仓库。构建配置会进入 APK，不是密钥保密机制。
+
+## 开源许可
+
+本项目采用 [MIT 许可证](LICENSE)，允许商业使用、修改和分发，须保留版权声明及许可声明。软件按“现状”提供，不作任何担保。
+
+Debug 演示路线使用 © OpenStreetMap contributors 的道路数据，遵循 [ODbL](https://opendatacommons.org/licenses/odbl/1-0/)；来源记录在[演示素材](app/src/debug/assets/demo-routes.json)中。行程时间、海拔、图片和歌曲信息均为模拟内容。

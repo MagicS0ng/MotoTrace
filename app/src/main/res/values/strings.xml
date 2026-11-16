@@ -2,35 +2,89 @@
 <resources>
     <string name="app_name">MotoTrace</string>
 
-    <!-- Notification & Service Strings -->
-    <string name="notif_channel_name">MotoTrace 自动骑行监测</string>
-    <string name="notif_channel_desc">静默识别摩托骑行轨迹并自动关联实拍照片</string>
-    <string name="notif_bt_connected_suffix"> · 耳机已连</string>
-    <string name="notif_idle_title">MotoTrace 待机监测中</string>
-    <string name="notif_idle_text">姿态/蓝牙/导航多维识别已就绪%1$s</string>
-    <string name="notif_candidate_title">正在校验骑行特征...</string>
-    <string name="notif_candidate_text">位移 %1$dm%2$s</string>
-    <string name="notif_recording_title">正在记录骑行 · %1$.1f km</string>
-    <string name="notif_recording_text">沿途拍照自动挂载至地图%1$s</string>
-    <string name="notif_paused_title">驻车暂停 · %1$.1f km</string>
-    <string name="notif_paused_text">继续骑行自动恢复 · 蓝牙断开后自动快速归档</string>
-    <string name="notif_action_finish">结束归档</string>
-    <string name="notif_action_manual_start">手动开录</string>
-    <string name="notif_action_stop">停止</string>
-    <string name="default_ride_title_fmt">摩旅记录 %1$s</string>
+    <!-- Live Ride & Standby Notification Strings -->
+    <string name="notif_channel_live_name">实时骑行实况</string>
+    <string name="notif_channel_live_desc">在锁屏实况栏与状态栏胶囊显示实时骑行里程与用时，支持快捷暂停或保存</string>
+    <string name="notif_channel_name">后台待机监听</string>
+    <string name="notif_channel_desc">日常静默待机监听出发状态，零打扰归档骑行轨迹与沿途照片</string>
 
-    <!-- Bluetooth & Settings Confirmation -->
+    <string name="notif_chip_km_decimal">%1$.1fkm</string>
+    <string name="notif_chip_km_int">%1$dkm</string>
+    <string name="notif_chip_km_max">9999km</string>
+    <string name="notif_chip_paused">已暂停</string>
+    <string name="notif_chip_verifying">确认中</string>
+    <string name="notif_chip_standby">待机中</string>
+
+    <string name="notif_recording_title">骑行记录 · %1$.1f km</string>
+    <string name="notif_recording_alt_part">最高海拔 %1$dm</string>
+    <string name="notif_recording_bt_part">蓝牙耳机已连</string>
+    <string name="notif_recording_action_hint">点击可暂停或保存</string>
+    <string name="notif_part_sep"> · </string>
+
+    <string name="notif_paused_title">已暂停 · %1$.1f km</string>
+    <string name="notif_paused_text">继续骑行自动恢复 · 点击可继续或保存</string>
+
+    <string name="notif_candidate_title">正在确认骑行状态…</string>
+    <string name="notif_candidate_text">已移动 %1$d 米 · 确认后自动补齐起点</string>
+
+    <string name="notif_idle_bt_connected_title">耳机已就绪 · 待机未开录</string>
+    <string name="notif_idle_bt_connected_text">检测到持续骑行移动后自动开始记录</string>
+    <string name="notif_idle_bt_exclusive_title">MotoTrace 待机 · 仅蓝牙耳机触发</string>
+    <string name="notif_idle_bt_exclusive_text">其他被动检测已关闭，连接选定蓝牙耳机出发才记录</string>
+    <string name="notif_idle_title">MotoTrace 待机监听中</string>
+    <string name="notif_idle_text">识别到真实摩托骑行后自动记录 · 点击可手动开始</string>
+
+    <string name="notif_action_pause">暂停记录</string>
+    <string name="notif_action_resume">继续记录</string>
+    <string name="notif_action_finish">结束保存</string>
+    <string name="notif_action_manual_start">开始记录</string>
+    <string name="notif_action_stop">停止待机</string>
+    <string name="default_ride_title_fmt">骑行行程 %1$s</string>
+
+    <!-- HUD Status Capsule Strings -->
+    <string name="hud_standby_bt_ready_title">待机就绪 · 耳机已连</string>
+    <string name="hud_standby_bt_ready_sub">已连接「%1$s」，持续骑行移动后才会开始记录</string>
+    <string name="hud_standby_bt_default_name">蓝牙耳机</string>
+    <string name="hud_standby_bt_waiting_title">待机中 · 等待蓝牙耳机</string>
+    <string name="hud_standby_bt_waiting_sub">已关闭其他被动检测防误触，连接选定耳机出发才记录</string>
+    <string name="hud_standby_bt_unset_sub">请先在设置中勾选蓝牙耳机，连接该耳机出发才自动记录</string>
+    <string name="hud_standby_passive_title">待机监听中</string>
+    <string name="hud_standby_passive_sub">识别到真实摩托骑行后自动记录 · 也可随时手动开始</string>
+
+    <!-- Bluetooth & Settings Strings -->
+    <string name="settings_bt_exclusive_title">蓝牙耳机专属识别</string>
+    <string name="settings_bt_exclusive_sub_on">已关闭其他被动检测；仅连接选定耳机并持续骑行才记录，杜绝打车误触</string>
+    <string name="settings_bt_exclusive_sub_off">关闭后放行传感器与导航被动检测，未连蓝牙也可自动识别骑行</string>
+    <string name="settings_bt_select_empty_hint">请勾选您的头盔/骑行蓝牙耳机，未勾选前不会自动触发记录</string>
+
+    <string name="settings_live_notif_title">锁屏与状态栏实况胶囊</string>
+    <string name="settings_live_notif_ready_sub">骑行开录后将在状态栏胶囊与锁屏实况栏实时显示里程</string>
+    <string name="settings_live_notif_need_perm_sub">请先开启通知权限，以便在骑行时展示实时里程与快捷操作</string>
+    <string name="settings_live_notif_need_promo_sub">系统已限制本应用的实况展示，开启后可在状态栏与锁屏实况栏显示</string>
+    <string name="settings_live_capsule_dev_hint">若仅通知栏有实时卡片而未出现顶部胶囊，请在开发者选项开启「所有应用的实时通知」</string>
+    <string name="settings_action_open_dev_options">开发者选项</string>
+    <string name="settings_status_enabled">已开启 ✓</string>
+    <string name="settings_action_enable">去开启</string>
+
+    <string name="settings_diag_log_title_fmt">诊断验证日志 · %1$s</string>
+    <string name="settings_diag_log_sub">记录蓝牙门控、传感器判别与实况通知状态，验证后可一键导出排查</string>
+    <string name="settings_diag_action_export">导出日志</string>
+    <string name="settings_diag_action_exporting">导出中…</string>
+    <string name="settings_diag_action_clear">清空</string>
+    <string name="share_diag_log_title">导出 MotoTrace 诊断日志</string>
+    <string name="toast_diag_log_cleared">已清空诊断日志</string>
+    <string name="toast_diag_export_failed">导出诊断日志失败</string>
+
     <string name="bt_suspect_dialog_title">确认蓝牙设备</string>
-    <string name="bt_suspect_dialog_message">「%1$s」这台设备可能不是您的蓝牙耳机，是否确认？</string>
+    <string name="bt_suspect_dialog_message">「%1$s」看起来不是头盔蓝牙耳机，确定将它作为骑行识别设备吗？</string>
     <string name="bt_suspect_dialog_confirm">确认选择</string>
     <string name="common_cancel">取消</string>
     <string name="common_save">保存</string>
 
     <!-- Feedback & Export -->
-    <string name="toast_photos_synced">已同步 %1$d 张沿途照片</string>
+    <string name="toast_photos_synced">已整理 %1$d 张沿途照片</string>
     <string name="toast_ride_deleted">已删除该段行程</string>
     <string name="toast_ride_merged">已合并至「%1$s」</string>
     <string name="toast_no_adjacent_ride">没有可合并的相邻历史行程</string>
-    <string name="share_gpx_title">分享 GPX 摩旅轨迹</string>
-    <string name="share_blog_json_title">导出静态博客轨迹 JSON</string>
+    <string name="share_gpx_title">导出 GPX 轨迹文件</string>
 </resources>

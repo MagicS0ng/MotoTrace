@@ -5,7 +5,7 @@ import kotlin.math.*
 /**
  * Pure Kotlin coordinate math:
  * - Storage always preserves raw hardware WGS-84 coordinates.
- * - Rendering on Chinese GCJ-02 tiles (AMap / Tencent / Tianditu-GCJ) transforms on the fly.
+ * - Rendering on Chinese GCJ-02 tiles transforms on the fly, and inverse transforms back when sampling viewport center.
  */
 object CoordTransform {
     private const val A = 6378245.0
@@ -28,11 +28,22 @@ object CoordTransform {
         return (lat + dLat) to (lon + dLon)
     }
 
+    fun gcj02ToWgs84(gcjLat: Double, gcjLon: Double): Pair<Double, Double> {
+        if (outOfChina(gcjLat, gcjLon)) return gcjLat to gcjLon
+        val (g1Lat, g1Lon) = wgs84ToGcj02(gcjLat, gcjLon)
+        var wLat = gcjLat - (g1Lat - gcjLat)
+        var wLon = gcjLon - (g1Lon - gcjLon)
+        val (g2Lat, g2Lon) = wgs84ToGcj02(wLat, wLon)
+        wLat -= (g2Lat - gcjLat)
+        wLon -= (g2Lon - gcjLon)
+        return wLat to wLon
+    }
+
     private fun transformLat(x: Double, y: Double): Double {
         var ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(abs(x))
         ret += (20.0 * sin(6.0 * x * PI) + 20.0 * sin(2.0 * x * PI)) * 2.0 / 3.0
         ret += (20.0 * sin(y * PI) + 40.0 * sin(y / 3.0 * PI)) * 2.0 / 3.0
-        ret += (160.0 * sin(y / 12.0 * PI) + 320.0 * sin(y * PI / 30.0)) * 2.0 / 3.0
+        ret += (160.0 * sin(y / 12.0 * PI) + 320 * sin(y * PI / 30.0)) * 2.0 / 3.0
         return ret
     }
 

@@ -75,3 +75,36 @@ data class RidePhotoEntity(
     val altitudeM: Double?,
     val isInterpolated: Boolean = false
 )
+
+@Entity(
+    tableName = "ride_music_segments",
+    foreignKeys = [
+        ForeignKey(
+            entity = RideEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["rideId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index("rideId"),
+        Index("startedAtMs")
+    ]
+)
+data class RideMusicSegmentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val rideId: Long,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val sourcePackage: String = "",
+    val startedAtMs: Long,
+    val endedAtMs: Long,
+    val startLat: Double,
+    val startLon: Double,
+    val startAltitudeM: Double?,
+    val playCount: Int = 1
+) {
+    val displayLabel: String
+        get() = if (artist.isNotBlank()) "$title - $artist" else title
+}

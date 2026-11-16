@@ -2,6 +2,7 @@ package com.mototrace.app.domain
 
 import com.mototrace.app.data.db.RidePhotoEntity
 import com.mototrace.app.data.db.TrackPointEntity
+import com.mototrace.app.util.CoordTransform
 
 data class ScannedMediaPhoto(
     val mediaStoreId: Long,
@@ -13,36 +14,70 @@ data class ScannedMediaPhoto(
     val exifAltitudeM: Double?
 )
 
+enum class MediaPresenceState {
+    /** Confirmed alive and readable in system gallery (not trashed, file exists). */
+    PRESENT,
+
+    /** Confirmed deleted by user, moved to system Trash (IS_TRASHED=1), or underlying file missing. */
+    DELETED_OR_TRASHED,
+
+    /** Cannot determine because gallery permission was revoked/restricted or provider unavailable. */
+    UNKNOWN_NO_PERMISSION
+}
+
+data class PhotoSyncDiff(
+    val toUpsert: List<RidePhotoEntity>,
+    val toDelete: List<RidePhotoEntity>
+)
+
 /**
- * Pins photos captured during a ride onto exact coordinates:
- * 1. Primary: Uses camera EXIF WGS-84 coordinates + altitude if present and non-zero.
- * 2. Fallback: Linearly interpolates (lat, lon, altitude) along the recorded track points
- *    by timestamp when camera cold-start or tunnel exit missed GPS lock!
+ * Uses EXIF coordinates when available; otherwise estimates a photo's position from track timestamps.
  */
 object PhotoGeoMatcher {
+
+    /**
+     * Allows detours within 65 km of a recorded point when associating EXIF-tagged photos.
+     */
+    private const val MAX_EXIF_CORRIDOR_METERS = 65_000.0
+    private const val MAX_INTERPOLATION_SPAN_MS = 36 * 3600_000L
 
     fun matchPhotosToTrack(
         rideId: Long,
         scannedPhotos: List<ScannedMediaPhoto>,
         trackPoints: List<TrackPointEntity>
     ): List<RidePhotoEntity> {
+        val trackSpanMs = if (trackPoints.size >= 2) {
+            trackPoints.last().timestampMs - trackPoints.first().timestampMs
+        } else {
+            0L
+        }
+
         return scannedPhotos.mapNotNull { photo ->
             val hasValidExif = photo.exifLat != null && photo.exifLon != null &&
                 !(photo.exifLat == 0.0 && photo.exifLon == 0.0)
 
             if (hasValidExif) {
+                val pLat = photo.exifLat!!
+                val pLon = photo.exifLon!!
+                if (trackPoints.size >= 2) {
+                    val withinCorridor = trackPoints.any { pt ->
+                        CoordTransform.haversineMeters(pLat, pLon, pt.lat, pt.lon) <= MAX_EXIF_CORRIDOR_METERS
+                    }
+                    if (!withinCorridor) return@mapNotNull null
+                }
                 RidePhotoEntity(
                     rideId = rideId,
                     mediaStoreId = photo.mediaStoreId,
                     contentUri = photo.contentUri,
                     displayName = photo.displayName,
                     takenAtMs = photo.takenAtMs,
-                    lat = photo.exifLat!!,
-                    lon = photo.exifLon!!,
+                    lat = pLat,
+                    lon = pLon,
                     altitudeM = photo.exifAltitudeM,
                     isInterpolated = false
                 )
             } else {
+                if (trackSpanMs > MAX_INTERPOLATION_SPAN_MS) return@mapNotNull null
                 val interp = interpolateByTimestamp(photo.takenAtMs, trackPoints) ?: return@mapNotNull null
                 RidePhotoEntity(
                     rideId = rideId,
@@ -102,5 +137,43 @@ object PhotoGeoMatcher {
             p0.altitudeM ?: p1.altitudeM
         }
         return Triple(lat, lon, alt)
+    }
+
+    /**
+     * Reconciles indexed DB photos against live MediaStore presence states:
+     * - Removes ONLY photos confirmed [MediaPresenceState.DELETED_OR_TRASHED].
+     * - Preserves photos marked [MediaPresenceState.UNKNOWN_NO_PERMISSION] (e.g. revoked gallery permission
+     *   or non-selected items under Android 14+ partial photo access) and [MediaPresenceState.PRESENT]
+     *   (including merged multi-day ride photos outside a 36h interpolation window).
+     * - Preserves existing primary key `id` on unchanged/updated rows to avoid spurious Room ID churn.
+     */
+    fun computeSyncDiff(
+        existingPhotos: List<RidePhotoEntity>,
+        matchedFromScan: List<RidePhotoEntity>?,
+        presenceByMediaId: Map<Long, MediaPresenceState>
+    ): PhotoSyncDiff {
+        val toDelete = existingPhotos.filter { existing ->
+            presenceByMediaId[existing.mediaStoreId] == MediaPresenceState.DELETED_OR_TRASHED
+        }
+
+        if (matchedFromScan == null) {
+            return PhotoSyncDiff(toUpsert = emptyList(), toDelete = toDelete)
+        }
+
+        val existingByKey = existingPhotos.associateBy { it.rideId to it.mediaStoreId }
+        val toUpsert = matchedFromScan
+            .filter { candidate ->
+                presenceByMediaId[candidate.mediaStoreId] != MediaPresenceState.DELETED_OR_TRASHED
+            }
+            .map { candidate ->
+                val prev = existingByKey[candidate.rideId to candidate.mediaStoreId]
+                if (prev != null) candidate.copy(id = prev.id) else candidate
+            }
+            .filter { merged ->
+                val prev = existingByKey[merged.rideId to merged.mediaStoreId]
+                prev == null || prev != merged
+            }
+
+        return PhotoSyncDiff(toUpsert = toUpsert, toDelete = toDelete)
     }
 }

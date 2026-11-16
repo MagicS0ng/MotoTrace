@@ -56,10 +56,7 @@ class NavigationKeepAliveDetector(context: Context) {
         private const val FGS_LOOKBACK_WINDOW_MS = 4 * 3600_000L
         private const val MAP_PKG_CACHE_TTL_MS = 5 * 60_000L
 
-        private val GEO_DISCOVERY_URIS = listOf(
-            "geo:0,0?q=0,0",
-            "google.navigation:q=0,0"
-        )
+        private const val RFC5870_GEO_URI = "geo:0,0?q=0,0"
 
         fun hasUsageStatsPermission(context: Context): Boolean {
             val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
@@ -195,22 +192,20 @@ class NavigationKeepAliveDetector(context: Context) {
         val selfPkg = appContext.packageName
         val pkgs = mutableSetOf<String>()
 
-        for (uriStr in GEO_DISCOVERY_URIS) {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriStr))
-            val resolved = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.queryIntentActivities(intent, 0)
-                }
-            }.getOrDefault(emptyList())
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(RFC5870_GEO_URI))
+        val resolved = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, 0)
+            }
+        }.getOrDefault(emptyList())
 
-            for (info in resolved) {
-                val pkg = info.activityInfo?.packageName ?: continue
-                if (pkg != selfPkg && pkg != "android") {
-                    pkgs += pkg
-                }
+        for (info in resolved) {
+            val pkg = info.activityInfo?.packageName ?: continue
+            if (pkg != selfPkg && pkg != "android") {
+                pkgs += pkg
             }
         }
 
@@ -230,6 +225,12 @@ class NavigationKeepAliveDetector(context: Context) {
             }
             appInfo.category == ApplicationInfo.CATEGORY_MAPS
         }.getOrDefault(false)
+    }
+
+    @Synchronized
+    fun isKnownMapPackage(pkg: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (pkg.isBlank()) return false
+        return isMapPackage(pkg, getInstalledMapPackages(nowMs))
     }
 
     private fun queryActiveMapForegroundService(nowMs: Long): String? {

@@ -1,9 +1,7 @@
 package com.mototrace.app.ui
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.*
-import android.graphics.drawable.BitmapDrawable
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
@@ -12,338 +10,785 @@ import android.util.Size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.exifinterface.media.ExifInterface
 import com.mototrace.app.compat.PermissionCompatHelper
+import com.mototrace.app.compat.StorageMaintenanceHelper
+import com.mototrace.app.data.MapStyle
 import com.mototrace.app.data.MapTileConfig
+import com.mototrace.app.data.db.RideEntity
 import com.mototrace.app.data.db.RidePhotoEntity
 import com.mototrace.app.data.db.TrackPointEntity
 import com.mototrace.app.util.CoordTransform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.osmdroid.events.MapListener
-import org.osmdroid.events.ScrollEvent
-import org.osmdroid.events.ZoomEvent
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.util.MapTileIndex
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
+import org.json.JSONArray
+import org.json.JSONObject
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.BackgroundLayer
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
 import kotlin.math.pow
 
-data class MapPhotoCluster(
-    val center: GeoPoint,
+private const val SRC_TRACKS = "moto-tracks-src"
+private const val LYR_TRACKS_CASING = "moto-tracks-casing"
+private const val LYR_TRACKS_CORE = "moto-tracks-core"
+
+private const val SRC_ENDPOINTS = "moto-endpoints-src"
+private const val LYR_ENDPOINTS_RING = "moto-endpoints-ring"
+private const val LYR_ENDPOINTS_FILL = "moto-endpoints-fill"
+
+private const val SRC_CURSOR = "moto-cursor-src"
+private const val LYR_CURSOR_HALO = "moto-cursor-halo"
+private const val LYR_CURSOR_RING = "moto-cursor-ring"
+private const val LYR_CURSOR_CORE = "moto-cursor-core"
+
+private const val SRC_PHOTOS = "moto-photos-src"
+private const val LYR_PHOTOS = "moto-photos-layer"
+
+private val thumbBitmapCache = object : LruCache<String, Bitmap>(160) {}
+private val failedThumbUris = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+internal fun evictMapPhotoThumbnails(uris: Collection<String>) {
+    uris.forEach { uri ->
+        thumbBitmapCache.remove(uri)
+        failedThumbUris.remove(uri)
+    }
+}
+
+internal fun clearFailedMapPhotoThumbnails() {
+    failedThumbUris.clear()
+}
+
+private data class MapPhotoCluster(
+    val idKey: String,
+    val lat: Double,
+    val lon: Double,
     val cover: RidePhotoEntity,
     val items: List<RidePhotoEntity>
 )
 
-private object PinThumbCache {
-    private val cache = LruCache<String, Bitmap>(180)
-    fun get(key: String): Bitmap? = cache.get(key)
-    fun put(key: String, bmp: Bitmap) { cache.put(key, bmp) }
+private class MapHolder {
+    var map: MapLibreMap? by mutableStateOf(null)
+    var appliedStyleKey: Pair<MapStyle, Boolean>? = null
+    var lastFitTrigger: Int = -1
+    var lastFocusTarget: Pair<Double, Double>? = null
+    var isUserGesture: Boolean = false
+    val currentClusterMap = mutableMapOf<String, List<RidePhotoEntity>>()
+    val registeredIcons = mutableSetOf<String>()
+    var lastTracksGeoSignature: Int = 0
+    var lastPhotosSignature: Int = 0
 }
-
-private val DarkTelemetryTileFilter = ColorMatrixColorFilter(
-    ColorMatrix(
-        floatArrayOf(
-            -0.82f, 0.00f, 0.00f, 0f, 218f,
-            0.00f, -0.80f, 0.00f, 0f, 222f,
-            0.00f, 0.00f, -0.73f, 0f, 232f,
-            0.00f, 0.00f, 0.00f, 1f, 0f
-        )
-    )
-)
 
 @Composable
 fun MotoMapView(
-    trackSegments: List<List<TrackPointEntity>>,
+    rides: List<RideEntity>,
+    trackSegments: Map<Long, List<TrackPointEntity>>,
+    selectedRideId: Long?,
+    viewportFocusedRideId: Long?,
     photos: List<RidePhotoEntity>,
     liveLocation: Pair<Double, Double>?,
+    scrubLocation: Pair<Double, Double>?,
+    followScrubCamera: Boolean,
     showPhotos: Boolean,
     tileConfig: MapTileConfig,
+    isDarkTheme: Boolean,
+    topOverlayPaddingPx: Int,
+    bottomOverlayPaddingPx: Int,
     focusTarget: Pair<Double, Double>?,
     fitTrigger: Int,
+    onSelectRideFromMap: (Long) -> Unit,
     onClusterClick: (List<RidePhotoEntity>) -> Unit,
+    onUserPanCenterChanged: (lat: Double, lon: Double, zoom: Double) -> Unit,
+    onUserPanSettled: (lat: Double, lon: Double, zoom: Double) -> Unit,
+    onPhotoLoadError: (RidePhotoEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val palette = MotoTheme.palette
     val scope = rememberCoroutineScope()
-    var zoomBucket by remember { mutableIntStateOf(11) }
+    val loadingThumbUris = remember { mutableSetOf<String>() }
+
+    val holder = remember { MapHolder() }
+    var styleTick by remember { mutableIntStateOf(0) }
+    var zoomBucket by remember { mutableIntStateOf(5) }
     var thumbRefreshTick by remember { mutableIntStateOf(0) }
 
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            MapView(ctx).apply {
-                setMultiTouchControls(true)
-                isTilesScaledToDpi = true
-                zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-                minZoomLevel = 3.5
-                maxZoomLevel = 19.0
-                val (initCenter, initZoom) = resolveInitialViewport(
-                    context = ctx,
-                    liveLocation = liveLocation,
-                    trackSegments = trackSegments,
-                    useGcj02 = tileConfig.effectiveGcj02
-                )
-                controller.setZoom(initZoom)
-                controller.setCenter(initCenter)
+    // Keep latest callbacks & state accessible inside MapLibre listeners without re-registering listeners
+    val currentUseGcj02 by rememberUpdatedState(tileConfig.effectiveGcj02)
+    val currentTopPad by rememberUpdatedState(topOverlayPaddingPx)
+    val currentBotPad by rememberUpdatedState(bottomOverlayPaddingPx)
+    val currentOnSelectRide by rememberUpdatedState(onSelectRideFromMap)
+    val currentOnClusterClick by rememberUpdatedState(onClusterClick)
+    val currentOnUserPanMove by rememberUpdatedState(onUserPanCenterChanged)
+    val currentOnUserPanIdle by rememberUpdatedState(onUserPanSettled)
+    val currentOnPhotoLoadError by rememberUpdatedState(onPhotoLoadError)
 
-                addMapListener(object : MapListener {
-                    override fun onScroll(event: ScrollEvent?): Boolean = false
-                    override fun onZoom(event: ZoomEvent?): Boolean {
-                        val z = zoomLevelDouble.toInt()
-                        if (z != zoomBucket) {
-                            zoomBucket = z
+    val mapView = remember {
+        StorageMaintenanceHelper.ensureMapLibreInitialized(context)
+        val (initCenter, initZoom) = resolveInitialViewport(
+            context = context,
+            liveLocation = liveLocation,
+            trackSegments = trackSegments,
+            useGcj02 = tileConfig.effectiveGcj02
+        )
+        val options = MapLibreMapOptions.createFromAttributes(context)
+            .textureMode(true)
+            .compassEnabled(false)
+            .logoEnabled(false)
+            .attributionEnabled(false)
+            .rotateGesturesEnabled(true)
+            .tiltGesturesEnabled(true)
+            .minZoomPreference(2.5)
+            .maxZoomPreference(19.5)
+            .foregroundLoadColor(if (isDarkTheme) Color.parseColor("#141416") else Color.parseColor("#ECEAE4"))
+            .localIdeographFontFamily("sans-serif")
+            .camera(
+                CameraPosition.Builder()
+                    .target(initCenter)
+                    .zoom(initZoom)
+                    .build()
+            )
+
+        MapView(context, options).apply {
+            onCreate(null)
+            getMapAsync { mlMap ->
+                holder.map = mlMap
+
+                mlMap.addOnCameraMoveStartedListener { reason ->
+                    holder.isUserGesture = (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE)
+                }
+
+                mlMap.addOnCameraMoveListener {
+                    val zInt = mlMap.cameraPosition.zoom.toInt()
+                    if (zInt != zoomBucket) {
+                        zoomBucket = zInt
+                    }
+                    if (holder.isUserGesture && width > 0 && height > 0) {
+                        val visibleTop = currentTopPad.toFloat().coerceAtLeast(0f)
+                        val visibleBottom = (height - currentBotPad).toFloat().coerceAtLeast(visibleTop + 40f)
+                        val samplePt = PointF(width / 2f, (visibleTop + visibleBottom) * 0.5f)
+                        val rawLatLng = mlMap.projection.fromScreenLocation(samplePt)
+                        val (wLat, wLon) = if (currentUseGcj02) {
+                            CoordTransform.gcj02ToWgs84(rawLatLng.latitude, rawLatLng.longitude)
+                        } else {
+                            rawLatLng.latitude to rawLatLng.longitude
                         }
-                        return false
+                        currentOnUserPanMove(wLat, wLon, mlMap.cameraPosition.zoom)
                     }
-                })
-            }
-        },
-        update = { mapView ->
-            val ctx = mapView.context
-            val currentZoom = zoomBucket
-            val refreshTick = thumbRefreshTick
-            if (refreshTick < 0) return@AndroidView
-
-            // 1. Tile Source + Dark Telemetry Shader
-            val template = tileConfig.effectiveUrlTemplate
-            val subdomains = tileConfig.effectiveSubdomains
-            val expectedSourceName = "MotoTile_${template.hashCode()}_${subdomains.hashCode()}"
-            if (mapView.tileProvider.tileSource.name() != expectedSourceName) {
-                mapView.setTileSource(createFlexibleTileSource(expectedSourceName, template, subdomains))
-            }
-
-            val tilesOverlay = mapView.overlayManager.tilesOverlay
-            if (tileConfig.effectiveDarkShader) {
-                tilesOverlay.setColorFilter(DarkTelemetryTileFilter)
-                tilesOverlay.loadingBackgroundColor = MotoColors.BgDeep.toArgb()
-                tilesOverlay.loadingLineColor = MotoColors.SurfaceCard.toArgb()
-            } else {
-                tilesOverlay.setColorFilter(null)
-                tilesOverlay.loadingBackgroundColor = Color.LTGRAY
-                tilesOverlay.loadingLineColor = Color.GRAY
-            }
-
-            fun toDisplayGeo(lat: Double, lon: Double): GeoPoint {
-                return if (tileConfig.effectiveGcj02) {
-                    val (glat, glon) = CoordTransform.wgs84ToGcj02(lat, lon)
-                    GeoPoint(glat, glon)
-                } else {
-                    GeoPoint(lat, lon)
                 }
-            }
 
-            mapView.overlays.clear()
-            val allGeoPts = mutableListOf<GeoPoint>()
+                mlMap.addOnCameraIdleListener {
+                    val zInt = mlMap.cameraPosition.zoom.toInt()
+                    if (zInt != zoomBucket) {
+                        zoomBucket = zInt
+                    }
+                    if (holder.isUserGesture && width > 0 && height > 0) {
+                        holder.isUserGesture = false
+                        val visibleTop = currentTopPad.toFloat().coerceAtLeast(0f)
+                        val visibleBottom = (height - currentBotPad).toFloat().coerceAtLeast(visibleTop + 40f)
+                        val samplePt = PointF(width / 2f, (visibleTop + visibleBottom) * 0.5f)
+                        val rawLatLng = mlMap.projection.fromScreenLocation(samplePt)
+                        val (wLat, wLon) = if (currentUseGcj02) {
+                            CoordTransform.gcj02ToWgs84(rawLatLng.latitude, rawLatLng.longitude)
+                        } else {
+                            rawLatLng.latitude to rawLatLng.longitude
+                        }
+                        currentOnUserPanIdle(wLat, wLon, mlMap.cameraPosition.zoom)
+                    }
+                }
 
-            // 2. Glowing Multi-Segment Track Polylines + Start/End Anchors
-            val palette = MotoColors.TrackSegmentPaletteArgb
+                mlMap.addOnMapClickListener { tapLatLng ->
+                    val style = mlMap.style ?: return@addOnMapClickListener false
+                    if (!style.isFullyLoaded) return@addOnMapClickListener false
 
-            trackSegments.forEachIndexed { idx, seg ->
-                if (seg.isEmpty()) return@forEachIndexed
-                val geoPts = seg.map { toDisplayGeo(it.lat, it.lon) }
-                allGeoPts.addAll(geoPts)
-                val mainColor = palette[idx % palette.size]
+                    val screenPt = mlMap.projection.toScreenLocation(tapLatLng)
+                    val density = context.resources.displayMetrics.density
 
-                if (geoPts.size >= 2) {
-                    val glow = Polyline(mapView).apply {
-                        setPoints(geoPts)
-                        outlinePaint.color = Color.argb(
-                            64,
-                            Color.red(mainColor),
-                            Color.green(mainColor),
-                            Color.blue(mainColor)
+                    // 1. Check Photo Cluster tap first
+                    if (style.getLayer(LYR_PHOTOS) != null) {
+                        val photoPad = 18f * density
+                        val photoRect = RectF(
+                            screenPt.x - photoPad,
+                            screenPt.y - photoPad,
+                            screenPt.x + photoPad,
+                            screenPt.y + photoPad
                         )
-                        outlinePaint.strokeWidth = 22f
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        outlinePaint.strokeJoin = Paint.Join.ROUND
-                    }
-                    val core = Polyline(mapView).apply {
-                        setPoints(geoPts)
-                        outlinePaint.color = mainColor
-                        outlinePaint.strokeWidth = 8.5f
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        outlinePaint.strokeJoin = Paint.Join.ROUND
-                    }
-                    mapView.overlays.add(glow)
-                    mapView.overlays.add(core)
-
-                    // Start & Finish vector anchor dots
-                    val startMarker = Marker(mapView).apply {
-                        position = geoPts.first()
-                        icon = buildEndpointDotDrawable(ctx, isStart = true)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        infoWindow = null
-                    }
-                    val endMarker = Marker(mapView).apply {
-                        position = geoPts.last()
-                        icon = buildEndpointDotDrawable(ctx, isStart = false)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        infoWindow = null
-                    }
-                    mapView.overlays.add(startMarker)
-                    mapView.overlays.add(endMarker)
-                }
-            }
-
-            // 3. Live Location Beacon (if available)
-            liveLocation?.let { (lat, lon) ->
-                val liveGeo = toDisplayGeo(lat, lon)
-                val beacon = Marker(mapView).apply {
-                    position = liveGeo
-                    icon = buildLiveBeaconDrawable(ctx)
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    infoWindow = null
-                }
-                mapView.overlays.add(beacon)
-                if (allGeoPts.isEmpty()) {
-                    allGeoPts.add(liveGeo)
-                }
-            }
-
-            // 4. Clustered Photo Pins
-            if (showPhotos && photos.isNotEmpty()) {
-                val clusters = clusterPhotosByZoom(photos, currentZoom, ::toDisplayGeo)
-                clusters.forEach { cluster ->
-                    val gp = cluster.center
-                    allGeoPts.add(gp)
-                    val cachedThumb = PinThumbCache.get(cluster.cover.contentUri)
-                    if (cachedThumb == null) {
-                        scope.launch {
-                            val loaded = loadSquareThumbnail(ctx, cluster.cover.contentUri)
-                            if (loaded != null) {
-                                PinThumbCache.put(cluster.cover.contentUri, loaded)
-                                thumbRefreshTick++
+                        val hitPhotos = mlMap.queryRenderedFeatures(photoRect, LYR_PHOTOS)
+                        val cid = hitPhotos.firstOrNull()?.getStringProperty("clusterId")
+                        if (cid != null) {
+                            holder.currentClusterMap[cid]?.let { items ->
+                                currentOnClusterClick(items)
+                                return@addOnMapClickListener true
                             }
                         }
                     }
 
-                    val marker = Marker(mapView).apply {
-                        position = gp
-                        icon = buildPhotoPinDrawable(ctx, cachedThumb, cluster.items.size)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                        infoWindow = null
-                        setOnMarkerClickListener { _, _ ->
-                            onClusterClick(cluster.items)
-                            true
+                    // 2. Check Polyline Track tap
+                    if (style.getLayer(LYR_TRACKS_CORE) != null) {
+                        val hitPad = 20f * density
+                        val hitRect = RectF(
+                            screenPt.x - hitPad,
+                            screenPt.y - hitPad,
+                            screenPt.x + hitPad,
+                            screenPt.y + hitPad
+                        )
+                        val hitTracks = mlMap.queryRenderedFeatures(hitRect, LYR_TRACKS_CORE)
+                        val hitId = hitTracks.firstOrNull()?.getNumberProperty("rideId")?.toLong()
+                        if (hitId != null) {
+                            currentOnSelectRide(hitId)
+                            return@addOnMapClickListener true
                         }
                     }
-                    mapView.overlays.add(marker)
+                    false
+                }
+
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mapView.onStop()
+            mapView.onDestroy()
+        }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { mapView },
+        update = { mv ->
+            val mlMap = holder.map ?: return@AndroidView
+            val ctx = mv.context
+            // Read reactive triggers so Compose invokes update when they change
+            val activeZoom = zoomBucket
+            val sTick = styleTick
+            val tTick = thumbRefreshTick
+            if (sTick < 0 || tTick < 0) return@AndroidView
+
+            // 1. Style Loading & Automatic Chinese Vector Typography Upgrade
+            val mapStyle = tileConfig.resolveStyle(isDarkTheme)
+            val styleKey = mapStyle to isDarkTheme
+            if (holder.appliedStyleKey != styleKey) {
+                holder.appliedStyleKey = styleKey
+                holder.registeredIcons.clear()
+                holder.lastTracksGeoSignature = 0
+                holder.lastPhotosSignature = 0
+                val builder = mapStyle.toStyleBuilder()
+                mlMap.setStyle(builder) { loadedStyle ->
+                    upgradeVectorChineseLabelsAndPalette(loadedStyle, mapStyle)
+                    ensureMotoDataLayers(loadedStyle, isDarkTheme)
+                    styleTick++
                 }
             }
 
-            // 5. Camera Framing
-            val lastFitTag = mapView.tag as? String
-            val desiredTag = "fit_${fitTrigger}_focus_${focusTarget?.first}_${focusTarget?.second}_pts_${allGeoPts.size > 0}"
-            if (lastFitTag != desiredTag) {
-                mapView.tag = desiredTag
-                if (focusTarget != null) {
-                    val targetGeo = toDisplayGeo(focusTarget.first, focusTarget.second)
-                    mapView.controller.animateTo(targetGeo, 15.8, 550L)
-                } else if (allGeoPts.size >= 2) {
-                    mapView.post {
-                        runCatching {
-                            val box = BoundingBox.fromGeoPointsSafe(allGeoPts)
-                            mapView.zoomToBoundingBox(box, true, 130)
+            val style = mlMap.style
+            if (style != null && style.isFullyLoaded) {
+                ensureMotoDataLayers(style, isDarkTheme)
+
+                fun projectCoord(lat: Double, lon: Double): Pair<Double, Double> =
+                    if (tileConfig.effectiveGcj02) CoordTransform.wgs84ToGcj02(lat, lon) else (lat to lon)
+
+                // 2. Multi-Color Vector Polylines + Endpoints
+                val tracksSig = Triple(
+                    trackSegments.entries.sumOf { (k, v) -> k.hashCode() * 31 + v.size },
+                    Triple(selectedRideId, viewportFocusedRideId, isDarkTheme),
+                    tileConfig.effectiveGcj02
+                ).hashCode()
+
+                if (holder.lastTracksGeoSignature != tracksSig) {
+                    holder.lastTracksGeoSignature = tracksSig
+
+                    val trackFeatures = JSONArray()
+                    val endpointFeatures = JSONArray()
+
+                    // Draw dimmed/non-selected tracks first, focused/selected tracks on top
+                    val orderedEntries = trackSegments.entries.sortedBy { (rid, _) ->
+                        when (rid) {
+                            selectedRideId -> 2
+                            viewportFocusedRideId -> 1
+                            else -> 0
                         }
                     }
-                } else if (allGeoPts.size == 1) {
-                    mapView.controller.animateTo(allGeoPts.first(), 14.5, 450L)
+
+                    orderedEntries.forEach { (rideId, pts) ->
+                        if (pts.size < 2) return@forEach
+                        val baseColor = RideTrackColors.colorForRide(rideId, isDark = tileConfig.isMapVisuallyDark(isDarkTheme))
+                        val hexColor = RideTrackColors.hexForColor(baseColor)
+
+                        val isSelected = selectedRideId == rideId
+                        val isDimmed = selectedRideId != null && !isSelected
+                        val isViewportFocus = selectedRideId == null && viewportFocusedRideId == rideId
+
+                        val weight = when {
+                            isSelected -> 5.0
+                            isViewportFocus -> 4.2
+                            isDimmed -> 2.1
+                            else -> 3.1
+                        }
+                        val opacity = when {
+                            isDimmed -> 0.25
+                            isSelected || isViewportFocus -> 1.0
+                            else -> 0.90
+                        }
+                        val casingOpacity = when {
+                            isDimmed -> 0.08
+                            else -> 0.55
+                        }
+
+                        val coordsArr = JSONArray()
+                        pts.forEach { pt ->
+                            val (plat, plon) = projectCoord(pt.lat, pt.lon)
+                            coordsArr.put(JSONArray().put(plon).put(plat))
+                        }
+
+                        trackFeatures.put(
+                            JSONObject()
+                                .put("type", "Feature")
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("rideId", rideId)
+                                        .put("color", hexColor)
+                                        .put("weight", weight)
+                                        .put("casingWeight", weight + 2.4)
+                                        .put("opacity", opacity)
+                                        .put("casingOpacity", casingOpacity)
+                                )
+                                .put(
+                                    "geometry",
+                                    JSONObject()
+                                        .put("type", "LineString")
+                                        .put("coordinates", coordsArr)
+                                )
+                        )
+
+                        if (isSelected || trackSegments.size == 1) {
+                            val (sLat, sLon) = projectCoord(pts.first().lat, pts.first().lon)
+                            val (eLat, eLon) = projectCoord(pts.last().lat, pts.last().lon)
+                            endpointFeatures.put(pointFeature(sLat, sLon, JSONObject().put("color", "#22C55E")))
+                            endpointFeatures.put(pointFeature(eLat, eLon, JSONObject().put("color", hexColor)))
+                        }
+                    }
+
+                    style.getSourceAs<GeoJsonSource>(SRC_TRACKS)
+                        ?.setGeoJson(featureCollection(trackFeatures).toString())
+                    style.getSourceAs<GeoJsonSource>(SRC_ENDPOINTS)
+                        ?.setGeoJson(featureCollection(endpointFeatures).toString())
+                }
+
+                // 3. 120fps Live / Scrubbing Marker
+                val activeDot = scrubLocation ?: liveLocation
+                val cursorFeatures = JSONArray()
+                if (activeDot != null) {
+                    val (dLat, dLon) = projectCoord(activeDot.first, activeDot.second)
+                    val dotColor = if (selectedRideId != null) {
+                        val c = RideTrackColors.colorForRide(
+                            selectedRideId,
+                            isDark = tileConfig.isMapVisuallyDark(isDarkTheme)
+                        )
+                        RideTrackColors.hexForColor(c)
+                    } else {
+                        RideTrackColors.hexForColor(palette.accent)
+                    }
+                    cursorFeatures.put(pointFeature(dLat, dLon, JSONObject().put("color", dotColor)))
+
+                    // If user is scrubbing the elevation chart and zoomed in, smoothly keep the bend visible
+                    if (followScrubCamera && scrubLocation != null && !holder.isUserGesture) {
+                        val screenPt = mlMap.projection.toScreenLocation(LatLng(dLat, dLon))
+                        val minX = mv.width * 0.16f
+                        val maxX = mv.width * 0.84f
+                        val minY = topOverlayPaddingPx + mv.height * 0.08f
+                        val maxY = (mv.height - bottomOverlayPaddingPx - mv.height * 0.08f).coerceAtLeast(minY + 40f)
+                        if (screenPt.x !in minX..maxX || screenPt.y !in minY..maxY) {
+                            mlMap.easeCamera(
+                                CameraUpdateFactory.newLatLng(LatLng(dLat, dLon)),
+                                140
+                            )
+                        }
+                    }
+                }
+                style.getSourceAs<GeoJsonSource>(SRC_CURSOR)
+                    ?.setGeoJson(featureCollection(cursorFeatures).toString())
+
+                // 4. Clustered Polaroid Photo Pins
+                val photosSig = Triple(
+                    if (showPhotos) photos.hashCode() else 0,
+                    activeZoom to isDarkTheme,
+                    tileConfig.effectiveGcj02 to tTick
+                ).hashCode()
+
+                if (holder.lastPhotosSignature != photosSig) {
+                    holder.lastPhotosSignature = photosSig
+                    holder.currentClusterMap.clear()
+                    val photoFeatures = JSONArray()
+
+                    if (showPhotos && photos.isNotEmpty()) {
+                        val clusters = clusterPhotosByZoom(photos, activeZoom, ::projectCoord)
+                        clusters.forEach { cluster ->
+                            val coverPhoto = cluster.cover
+                            val uriKey = coverPhoto.contentUri
+                            val cachedBmp = thumbBitmapCache.get(uriKey)
+                            if (cachedBmp == null && !failedThumbUris.contains(uriKey)) {
+                                scope.launch {
+                                    if (!loadingThumbUris.add(uriKey)) return@launch
+                                    try {
+                                        val loaded = loadSquareThumbnail(ctx, uriKey)
+                                        if (loaded != null) {
+                                            thumbBitmapCache.put(uriKey, loaded)
+                                            thumbRefreshTick++
+                                        } else {
+                                            failedThumbUris.add(uriKey)
+                                            currentOnPhotoLoadError(coverPhoto)
+                                        }
+                                    } finally {
+                                        loadingThumbUris.remove(uriKey)
+                                    }
+                                }
+                            }
+
+                            val iconId = "pin_${uriKey.hashCode()}_${cluster.items.size}_${palette.mapPinFrameBg}_${cachedBmp != null}"
+                            if (!holder.registeredIcons.contains(iconId)) {
+                                val pinBmp = buildPolaroidPinBitmap(
+                                    context = ctx,
+                                    thumb = cachedBmp,
+                                    count = cluster.items.size,
+                                    frameBgColor = palette.mapPinFrameBg,
+                                    accentColor = RideTrackColors.colorForRide(
+                                        cluster.cover.rideId,
+                                        isDark = true
+                                    ).toArgb()
+                                )
+                                style.addImage(iconId, pinBmp)
+                                holder.registeredIcons.add(iconId)
+                            }
+
+                            holder.currentClusterMap[cluster.idKey] = cluster.items
+                            photoFeatures.put(
+                                pointFeature(
+                                    lat = cluster.lat,
+                                    lon = cluster.lon,
+                                    props = JSONObject()
+                                        .put("clusterId", cluster.idKey)
+                                        .put("iconId", iconId)
+                                )
+                            )
+                        }
+                    }
+
+                    style.getSourceAs<GeoJsonSource>(SRC_PHOTOS)
+                        ?.setGeoJson(featureCollection(photoFeatures).toString())
                 }
             }
 
-            mapView.invalidate()
+            // 5. Camera Framing & Focus Animations (Accounting for Top HUD & Bottom Sheet Padding!)
+            if (focusTarget != null && focusTarget != holder.lastFocusTarget) {
+                holder.lastFocusTarget = focusTarget
+                val (fLat, fLon) = if (tileConfig.effectiveGcj02) {
+                    CoordTransform.wgs84ToGcj02(focusTarget.first, focusTarget.second)
+                } else {
+                    focusTarget
+                }
+                mlMap.animateCamera(
+                    CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder()
+                            .target(LatLng(fLat, fLon))
+                            .zoom(maxOf(mlMap.cameraPosition.zoom, 15.2))
+                            .padding(
+                                0.0,
+                                topOverlayPaddingPx.toDouble(),
+                                0.0,
+                                bottomOverlayPaddingPx.toDouble()
+                            )
+                            .build()
+                    ),
+                    480
+                )
+            } else if (focusTarget == null) {
+                holder.lastFocusTarget = null
+            }
+
+            if (fitTrigger != holder.lastFitTrigger && mv.width > 0 && mv.height > 0) {
+                val targetPts = if (selectedRideId != null) {
+                    trackSegments[selectedRideId].orEmpty()
+                } else {
+                    trackSegments.values.flatten()
+                }
+                val latLngs = targetPts.map {
+                    val (plat, plon) = if (tileConfig.effectiveGcj02) {
+                        CoordTransform.wgs84ToGcj02(it.lat, it.lon)
+                    } else {
+                        it.lat to it.lon
+                    }
+                    LatLng(plat, plon)
+                }
+
+                if (latLngs.size >= 2) {
+                    holder.lastFitTrigger = fitTrigger
+                    val d = ctx.resources.displayMetrics.density
+                    val padH = (36 * d).toInt()
+                    val padTop = (topOverlayPaddingPx + (28 * d).toInt()).coerceAtMost(mv.height / 3)
+                    val padBot = (bottomOverlayPaddingPx + (28 * d).toInt()).coerceAtMost((mv.height * 0.68f).toInt())
+
+                    runCatching {
+                        val bounds = LatLngBounds.Builder().includes(latLngs).build()
+                        mlMap.animateCamera(
+                            CameraUpdateFactory.newLatLngBounds(bounds, padH, padTop, padH, padBot),
+                            520
+                        )
+                    }
+                } else if (liveLocation != null) {
+                    holder.lastFitTrigger = fitTrigger
+                    val (lLat, lLon) = if (tileConfig.effectiveGcj02) {
+                        CoordTransform.wgs84ToGcj02(liveLocation.first, liveLocation.second)
+                    } else {
+                        liveLocation
+                    }
+                    mlMap.animateCamera(
+                        CameraUpdateFactory.newLatLngZoom(LatLng(lLat, lLon), 14.5),
+                        450
+                    )
+                }
+            }
         }
     )
 }
 
-@SuppressLint("MissingPermission")
+/**
+ * Prefers Chinese labels and preserves the dark palette override for URLs containing "dark".
+ */
+private fun upgradeVectorChineseLabelsAndPalette(
+    style: Style,
+    definition: MapStyle
+) {
+    val zhExpr = Expression.coalesce(
+        Expression.get("name:zh"),
+        Expression.get("name:zh-Hans"),
+        Expression.get("name")
+    )
+
+    style.layers.forEach { layer ->
+        when (layer) {
+            is BackgroundLayer -> {
+                if (definition is MapStyle.Remote && definition.url.contains("dark")) {
+                    runCatching {
+                        layer.setProperties(PropertyFactory.backgroundColor(Color.parseColor("#16171A")))
+                    }
+                }
+            }
+            is SymbolLayer -> {
+                // Only localize label layers that don't display highway route shield numbers (ref)
+                val lid = layer.id.lowercase()
+                if (!lid.contains("shield") && !lid.contains("oneway")) {
+                    runCatching {
+                        layer.setProperties(PropertyFactory.textField(zhExpr))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun ensureMotoDataLayers(style: Style, isDarkTheme: Boolean) {
+    if (style.getSource(SRC_TRACKS) == null) {
+        style.addSource(GeoJsonSource(SRC_TRACKS, emptyFeatureCollection()))
+    }
+    if (style.getLayer(LYR_TRACKS_CASING) == null) {
+        val casingColor = if (isDarkTheme) "#0B0C0E" else "#FFFFFF"
+        style.addLayer(
+            LineLayer(LYR_TRACKS_CASING, SRC_TRACKS).withProperties(
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                PropertyFactory.lineColor(casingColor),
+                PropertyFactory.lineWidth(Expression.get("casingWeight")),
+                PropertyFactory.lineOpacity(Expression.get("casingOpacity"))
+            )
+        )
+    }
+    if (style.getLayer(LYR_TRACKS_CORE) == null) {
+        style.addLayer(
+            LineLayer(LYR_TRACKS_CORE, SRC_TRACKS).withProperties(
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                PropertyFactory.lineColor(Expression.toColor(Expression.get("color"))),
+                PropertyFactory.lineWidth(Expression.get("weight")),
+                PropertyFactory.lineOpacity(Expression.get("opacity"))
+            )
+        )
+    }
+
+    if (style.getSource(SRC_ENDPOINTS) == null) {
+        style.addSource(GeoJsonSource(SRC_ENDPOINTS, emptyFeatureCollection()))
+    }
+    if (style.getLayer(LYR_ENDPOINTS_RING) == null) {
+        style.addLayer(
+            CircleLayer(LYR_ENDPOINTS_RING, SRC_ENDPOINTS).withProperties(
+                PropertyFactory.circleRadius(6.5f),
+                PropertyFactory.circleColor("#FFFFFF")
+            )
+        )
+    }
+    if (style.getLayer(LYR_ENDPOINTS_FILL) == null) {
+        style.addLayer(
+            CircleLayer(LYR_ENDPOINTS_FILL, SRC_ENDPOINTS).withProperties(
+                PropertyFactory.circleRadius(4.4f),
+                PropertyFactory.circleColor(Expression.toColor(Expression.get("color")))
+            )
+        )
+    }
+
+    if (style.getSource(SRC_PHOTOS) == null) {
+        style.addSource(GeoJsonSource(SRC_PHOTOS, emptyFeatureCollection()))
+    }
+    if (style.getLayer(LYR_PHOTOS) == null) {
+        style.addLayer(
+            SymbolLayer(LYR_PHOTOS, SRC_PHOTOS).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM)
+            )
+        )
+    }
+
+    if (style.getSource(SRC_CURSOR) == null) {
+        style.addSource(GeoJsonSource(SRC_CURSOR, emptyFeatureCollection()))
+    }
+    if (style.getLayer(LYR_CURSOR_HALO) == null) {
+        style.addLayer(
+            CircleLayer(LYR_CURSOR_HALO, SRC_CURSOR).withProperties(
+                PropertyFactory.circleRadius(16f),
+                PropertyFactory.circleColor(Expression.toColor(Expression.get("color"))),
+                PropertyFactory.circleOpacity(0.24f)
+            )
+        )
+    }
+    if (style.getLayer(LYR_CURSOR_RING) == null) {
+        style.addLayer(
+            CircleLayer(LYR_CURSOR_RING, SRC_CURSOR).withProperties(
+                PropertyFactory.circleRadius(8.5f),
+                PropertyFactory.circleColor("#FFFFFF")
+            )
+        )
+    }
+    if (style.getLayer(LYR_CURSOR_CORE) == null) {
+        style.addLayer(
+            CircleLayer(LYR_CURSOR_CORE, SRC_CURSOR).withProperties(
+                PropertyFactory.circleRadius(5.8f),
+                PropertyFactory.circleColor(Expression.toColor(Expression.get("color")))
+            )
+        )
+    }
+}
+
+private fun emptyFeatureCollection(): String =
+    """{"type":"FeatureCollection","features":[]}"""
+
+private fun featureCollection(features: JSONArray): JSONObject =
+    JSONObject()
+        .put("type", "FeatureCollection")
+        .put("features", features)
+
+private fun pointFeature(lat: Double, lon: Double, props: JSONObject): JSONObject =
+    JSONObject()
+        .put("type", "Feature")
+        .put("properties", props)
+        .put(
+            "geometry",
+            JSONObject()
+                .put("type", "Point")
+                .put("coordinates", JSONArray().put(lon).put(lat))
+        )
+
 private fun resolveInitialViewport(
     context: Context,
     liveLocation: Pair<Double, Double>?,
-    trackSegments: List<List<TrackPointEntity>>,
+    trackSegments: Map<Long, List<TrackPointEntity>>,
     useGcj02: Boolean
-): Pair<GeoPoint, Double> {
-    fun project(lat: Double, lon: Double): GeoPoint {
-        return if (useGcj02) {
-            val (glat, glon) = CoordTransform.wgs84ToGcj02(lat, lon)
-            GeoPoint(glat, glon)
-        } else {
-            GeoPoint(lat, lon)
-        }
+): Pair<LatLng, Double> {
+    fun project(lat: Double, lon: Double): LatLng {
+        val (plat, plon) = if (useGcj02) CoordTransform.wgs84ToGcj02(lat, lon) else (lat to lon)
+        return LatLng(plat, plon)
     }
 
     if (liveLocation != null) {
-        return project(liveLocation.first, liveLocation.second) to 13.5
+        return project(liveLocation.first, liveLocation.second) to 13.0
     }
 
-    val lastRecorded = trackSegments.firstOrNull { it.isNotEmpty() }?.lastOrNull()
-    if (lastRecorded != null) {
-        return project(lastRecorded.lat, lastRecorded.lon) to 12.5
+    val allPts = trackSegments.values.flatten()
+    if (allPts.isNotEmpty()) {
+        val avgLat = allPts.map { it.lat }.average()
+        val avgLon = allPts.map { it.lon }.average()
+        return project(avgLat, avgLon) to 4.2
     }
 
     val perms = PermissionCompatHelper.inspect(context)
     if (perms.hasFineLocation || perms.hasCoarseOnly) {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         val sysLoc = lm?.allProviders.orEmpty()
-            .mapNotNull { runCatching { lm?.getLastKnownLocation(it) }.getOrNull() }
+            .mapNotNull { provider ->
+                try {
+                    lm?.getLastKnownLocation(provider)
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            }
             .maxByOrNull { it.time }
         if (sysLoc != null) {
-            return project(sysLoc.latitude, sysLoc.longitude) to 12.5
+            return project(sysLoc.latitude, sysLoc.longitude) to 11.5
         }
     }
 
-    return GeoPoint(34.5, 108.9) to 4.5
-}
-
-private fun createFlexibleTileSource(
-    name: String,
-    template: String,
-    subdomains: List<String>
-): OnlineTileSourceBase {
-    val safeSubs = subdomains.ifEmpty { listOf("a", "b", "c") }
-    return object : OnlineTileSourceBase(
-        name,
-        1,
-        19,
-        256,
-        ".png",
-        arrayOf(template)
-    ) {
-        override fun getTileURLString(pMapTileIndex: Long): String {
-            val z = MapTileIndex.getZoom(pMapTileIndex)
-            val x = MapTileIndex.getX(pMapTileIndex)
-            val y = MapTileIndex.getY(pMapTileIndex)
-            val sub = safeSubs[(x + y).mod(safeSubs.size)]
-            return baseUrl
-                .replace("{z}", z.toString())
-                .replace("{x}", x.toString())
-                .replace("{y}", y.toString())
-                .replace("{s}", sub)
-        }
-    }
+    return LatLng(30.5, 104.5) to 3.8
 }
 
 private fun clusterPhotosByZoom(
     photos: List<RidePhotoEntity>,
     zoom: Int,
-    toGeo: (Double, Double) -> GeoPoint
+    toGeo: (Double, Double) -> Pair<Double, Double>
 ): List<MapPhotoCluster> {
     if (photos.isEmpty()) return emptyList()
-    val thresholdDeg = if (zoom >= 15) 0.00042 else (40.0 / 2.0.pow(zoom.toDouble())).coerceAtLeast(0.00045)
+    val thresholdDeg = if (zoom >= 15) 0.00042 else (36.0 / 2.0.pow(zoom.toDouble())).coerceAtLeast(0.00045)
     val threshSq = thresholdDeg * thresholdDeg
     val clusters = mutableListOf<MapPhotoCluster>()
 
     photos.forEach { ph ->
-        val gp = toGeo(ph.lat, ph.lon)
+        val (plat, plon) = toGeo(ph.lat, ph.lon)
         val existingIdx = clusters.indexOfFirst { cl ->
-            val dLat = gp.latitude - cl.center.latitude
-            val dLon = gp.longitude - cl.center.longitude
+            val dLat = plat - cl.lat
+            val dLon = plon - cl.lon
             (dLat * dLat + dLon * dLon) <= threshSq
         }
         if (existingIdx >= 0) {
@@ -352,7 +797,15 @@ private fun clusterPhotosByZoom(
             val bestCover = if ((ph.altitudeM ?: 0.0) > (old.cover.altitudeM ?: 0.0)) ph else old.cover
             clusters[existingIdx] = old.copy(cover = bestCover, items = newItems)
         } else {
-            clusters.add(MapPhotoCluster(center = gp, cover = ph, items = listOf(ph)))
+            clusters.add(
+                MapPhotoCluster(
+                    idKey = "cl_${ph.id}",
+                    lat = plat,
+                    lon = plon,
+                    cover = ph,
+                    items = listOf(ph)
+                )
+            )
         }
     }
     return clusters
@@ -361,7 +814,10 @@ private fun clusterPhotosByZoom(
 private suspend fun loadSquareThumbnail(context: Context, uriStr: String): Bitmap? = withContext(Dispatchers.IO) {
     runCatching {
         val uri = Uri.parse(uriStr)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (uri.scheme == "file" && uri.path != null) {
+            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+            BitmapFactory.decodeFile(uri.path, opts)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             context.contentResolver.loadThumbnail(uri, Size(160, 160), null)
         } else {
             val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
@@ -388,159 +844,92 @@ private suspend fun loadSquareThumbnail(context: Context, uriStr: String): Bitma
     }.getOrNull()
 }
 
-private fun buildEndpointDotDrawable(context: Context, isStart: Boolean): BitmapDrawable {
-    val d = context.resources.displayMetrics.density
-    val size = (18f * d).toInt().coerceAtLeast(16)
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val c = size / 2f
-
-    // Halo
-    paint.color = if (isStart) Color.argb(70, 16, 185, 129) else Color.argb(70, 245, 158, 11)
-    canvas.drawCircle(c, c, c, paint)
-
-    // White ring
-    paint.color = Color.WHITE
-    canvas.drawCircle(c, c, 5.5f * d, paint)
-
-    // Core
-    paint.color = if (isStart) Color.parseColor("#10B981") else Color.parseColor("#0B0F19")
-    canvas.drawCircle(c, c, 3.6f * d, paint)
-
-    if (!isStart) {
-        paint.color = Color.parseColor("#F59E0B")
-        canvas.drawCircle(c, c, 1.8f * d, paint)
-    }
-
-    return BitmapDrawable(context.resources, bmp)
-}
-
-private fun buildLiveBeaconDrawable(context: Context): BitmapDrawable {
-    val d = context.resources.displayMetrics.density
-    val size = (28f * d).toInt().coerceAtLeast(24)
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val c = size / 2f
-
-    paint.color = Color.argb(55, 56, 189, 248)
-    canvas.drawCircle(c, c, c, paint)
-
-    paint.color = Color.WHITE
-    canvas.drawCircle(c, c, 6.8f * d, paint)
-
-    paint.color = Color.parseColor("#38BDF8")
-    canvas.drawCircle(c, c, 4.8f * d, paint)
-
-    return BitmapDrawable(context.resources, bmp)
-}
-
-private fun buildPhotoPinDrawable(
+private fun buildPolaroidPinBitmap(
     context: Context,
     thumb: Bitmap?,
-    count: Int
-): BitmapDrawable {
+    count: Int,
+    frameBgColor: Int,
+    accentColor: Int
+): Bitmap {
     val d = context.resources.displayMetrics.density
-    val boxPx = (46f * d).toInt()
-    val marginPx = (8f * d).toInt()
-    val pointerPx = (7f * d).toInt()
-    val totalW = boxPx + marginPx * 2
-    val totalH = boxPx + marginPx + pointerPx
+    val boxSize = (46f * d).toInt()
+    val badgePad = (8f * d).toInt()
+    val pointerH = (8f * d).toInt()
+    val totalW = boxSize + badgePad * 2
+    val totalH = boxSize + badgePad + pointerH
 
     val out = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    val left = marginPx.toFloat()
-    val top = marginPx.toFloat()
-    val rect = RectF(left, top, left + boxPx, top + boxPx)
-    val radius = 11f * d
+    val left = badgePad.toFloat()
+    val top = badgePad.toFloat()
+    val right = left + boxSize
+    val bottom = top + boxSize
+    val frameRect = RectF(left, top, right, bottom)
+    val cornerRadius = 11f * d
 
-    // Subtle rotated card stack when count > 1
-    if (count > 1) {
-        canvas.save()
-        canvas.rotate(5.5f, rect.centerX(), rect.centerY())
-        paint.color = Color.parseColor("#1E293B")
-        canvas.drawRoundRect(rect, radius, radius, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.4f * d
-        paint.color = Color.argb(180, 255, 255, 255)
-        canvas.drawRoundRect(rect, radius, radius, paint)
-        paint.style = Paint.Style.FILL
-        canvas.restore()
-    }
+    // Drop shadow + frame
+    paint.color = frameBgColor
+    paint.setShadowLayer(4.5f * d, 0f, 2f * d, Color.argb(120, 0, 0, 0))
+    canvas.drawRoundRect(frameRect, cornerRadius, cornerRadius, paint)
 
-    // Crisp white frame + bottom pointer
-    paint.color = Color.WHITE
-    canvas.drawRoundRect(rect, radius, radius, paint)
-    val pointer = Path().apply {
-        val cx = rect.centerX()
-        moveTo(cx - 5f * d, rect.bottom - 1f)
-        lineTo(cx + 5f * d, rect.bottom - 1f)
-        lineTo(cx, rect.bottom + pointerPx - 1f)
+    val ptrPath = Path().apply {
+        moveTo(totalW / 2f - 5.5f * d, bottom - 1f)
+        lineTo(totalW / 2f + 5.5f * d, bottom - 1f)
+        lineTo(totalW / 2f, bottom + pointerH - 1.5f * d)
         close()
     }
-    canvas.drawPath(pointer, paint)
+    canvas.drawPath(ptrPath, paint)
+    paint.clearShadowLayer()
 
-    // Clipped photo thumbnail (or clean vector lens placeholder)
-    val pad = 2.2f * d
-    val innerRect = RectF(rect.left + pad, rect.top + pad, rect.right - pad, rect.bottom - pad)
-    val innerRadius = (radius - pad).coerceAtLeast(4f)
+    // Photo thumbnail inside rounded frame
+    val inset = 2.6f * d
+    val imgRect = RectF(left + inset, top + inset, right - inset, bottom - inset)
+    val imgRadius = 8.5f * d
+
+    canvas.save()
+    val clipPath = Path().apply { addRoundRect(imgRect, imgRadius, imgRadius, Path.Direction.CW) }
+    canvas.clipPath(clipPath)
     if (thumb != null) {
-        val save = canvas.save()
-        val clip = Path().apply { addRoundRect(innerRect, innerRadius, innerRadius, Path.Direction.CW) }
-        canvas.clipPath(clip)
-        canvas.drawBitmap(thumb, centerCropRect(thumb.width, thumb.height), innerRect, paint)
-        canvas.restoreToCount(save)
+        val srcSize = minOf(thumb.width, thumb.height)
+        val sx = (thumb.width - srcSize) / 2
+        val sy = (thumb.height - srcSize) / 2
+        canvas.drawBitmap(thumb, Rect(sx, sy, sx + srcSize, sy + srcSize), imgRect, Paint(Paint.FILTER_BITMAP_FLAG))
     } else {
-        paint.color = Color.parseColor("#0F172A")
-        canvas.drawRoundRect(innerRect, innerRadius, innerRadius, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.6f * d
-        paint.color = Color.parseColor("#94A3B8")
-        canvas.drawCircle(innerRect.centerX(), innerRect.centerY(), 6f * d, paint)
-        paint.style = Paint.Style.FILL
+        paint.color = Color.rgb(52, 55, 62)
+        canvas.drawRect(imgRect, paint)
     }
+    canvas.restore()
 
-    // Minimalist Amber Count Pill
+    // Count pill badge
     if (count > 1) {
-        val label = count.toString()
-        paint.textSize = 10.5f * d
-        paint.typeface = Typeface.DEFAULT_BOLD
-        val tw = paint.measureText(label)
-        val ph = 17f * d
-        val pw = maxOf(ph, tw + 9f * d)
-        val pill = RectF(
-            rect.right - pw * 0.62f,
-            rect.top - ph * 0.36f,
-            rect.right + pw * 0.38f,
-            rect.top + ph * 0.64f
-        )
-        paint.color = Color.parseColor("#F59E0B")
-        canvas.drawRoundRect(pill, ph / 2f, ph / 2f, paint)
+        val badgeText = if (count > 99) "99+" else count.toString()
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 10.5f * d
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+        val textW = textPaint.measureText(badgeText)
+        val badgeH = 17f * d
+        val badgeW = (textW + 10f * d).coerceAtLeast(badgeH)
+        val bx = right - badgeW * 0.55f
+        val by = top - badgeH * 0.32f
+        val badgeRect = RectF(bx, by, bx + badgeW, by + badgeH)
+
+        paint.color = accentColor or (0xFF shl 24)
+        canvas.drawRoundRect(badgeRect, badgeH / 2f, badgeH / 2f, paint)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.4f * d
-        paint.color = Color.parseColor("#0B0F19")
-        canvas.drawRoundRect(pill, ph / 2f, ph / 2f, paint)
+        paint.strokeWidth = 1.5f * d
+        paint.color = frameBgColor
+        canvas.drawRoundRect(badgeRect, badgeH / 2f, badgeH / 2f, paint)
         paint.style = Paint.Style.FILL
 
-        paint.color = Color.parseColor("#0B0F19")
-        paint.textAlign = Paint.Align.CENTER
-        val fm = paint.fontMetrics
-        val baseline = pill.centerY() - (fm.ascent + fm.descent) / 2f
-        canvas.drawText(label, pill.centerX(), baseline, paint)
+        val fm = textPaint.fontMetrics
+        val ty = badgeRect.centerY() - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(badgeText, badgeRect.centerX(), ty, textPaint)
     }
 
-    return BitmapDrawable(context.resources, out)
-}
-
-private fun centerCropRect(w: Int, h: Int): Rect {
-    return if (w > h) {
-        val off = (w - h) / 2
-        Rect(off, 0, off + h, h)
-    } else {
-        val off = (h - w) / 2
-        Rect(0, off, w, off + w)
-    }
+    return out
 }
