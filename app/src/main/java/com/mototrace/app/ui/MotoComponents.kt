@@ -1,10 +1,17 @@
 package com.mototrace.app.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +19,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -25,14 +34,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.mototrace.app.R
 
 /**
  * Custom borderless iOS / One UI style capsule toggle that strictly inherits MotoPalette
@@ -42,8 +58,8 @@ import androidx.compose.ui.window.DialogProperties
 fun MotoSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    activeColor: Color = MotoTheme.palette.statusReady,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeColor: Color = MotoTheme.palette.statusReady
 ) {
     val palette = MotoTheme.palette
     val trackColor by animateColorAsState(
@@ -75,12 +91,261 @@ fun MotoSwitch(
     ) {
         Box(
             modifier = Modifier
-                .offset(x = thumbOffset)
+                .offset { IntOffset(thumbOffset.roundToPx(), 0) }
                 .size(22.dp)
                 .shadow(2.dp, CircleShape)
                 .clip(CircleShape)
-                .background(Color.White)
+                .background(palette.onAccent)
         )
+    }
+}
+
+/**
+ * Reusable capsule button replacing scattered Box + clip + background + tactileClickable pills.
+ */
+@Composable
+fun MotoPillButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MotoTheme.palette.pillSurface,
+    contentColor: Color = MotoTheme.palette.textPrimary,
+    leadingIcon: ImageVector? = null,
+    leadingIconTint: Color = contentColor,
+    leadingIconSize: Dp = 15.dp,
+    fontSize: TextUnit = 12.5.sp,
+    fontWeight: FontWeight = FontWeight.Medium,
+    horizontalPadding: Dp = 14.dp,
+    verticalPadding: Dp = 7.dp,
+    minHeight: Dp = Dp.Unspecified,
+    haptic: HapticKind = HapticKind.CLICK,
+    pressedScale: Float = 0.95f
+) {
+    Box(
+        modifier = modifier
+            .then(if (minHeight != Dp.Unspecified) Modifier.heightIn(min = minHeight) else Modifier)
+            .clip(RoundedCornerShape(50))
+            .background(containerColor)
+            .tactileClickable(pressedScale = pressedScale, haptic = haptic, onClick = onClick)
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = leadingIconTint,
+                    modifier = Modifier.size(leadingIconSize)
+                )
+            }
+            Text(
+                text = label,
+                fontSize = fontSize,
+                fontWeight = fontWeight,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Unified sliding pill segmented switcher used across both Overview sheet and Settings sheet.
+ */
+@Composable
+fun MotoSegmentedControl(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MotoTheme.palette.cardSurface,
+    indicatorColor: Color = MotoTheme.palette.cardElevated,
+    useTabularNumerals: Boolean = false
+) {
+    if (labels.isEmpty()) return
+    val palette = MotoTheme.palette
+    val safeIndex = selectedIndex.coerceIn(0, labels.lastIndex)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(RoundedCornerShape(50))
+            .background(containerColor)
+            .padding(4.dp)
+    ) {
+        val segmentWidth = maxWidth / labels.size
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * safeIndex,
+            animationSpec = spring(
+                dampingRatio = 0.80f,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "motoSegmentedSlide"
+        )
+
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(50))
+                .background(indicatorColor)
+        )
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            labels.forEachIndexed { idx, label ->
+                val selected = safeIndex == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .tactileClickable(
+                            pressedScale = 0.97f,
+                            haptic = HapticKind.TICK
+                        ) { onSelect(idx) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = if (useTabularNumerals) TabularStyle else TextStyle.Default,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) palette.textPrimary else palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GlassCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = MotoTheme.palette
+    Box(
+        modifier = modifier
+            .size(38.dp)
+            .shadow(8.dp, CircleShape)
+            .clip(CircleShape)
+            .background(palette.hudGlass)
+            .tactileClickable(haptic = HapticKind.CLICK, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = palette.textPrimary,
+            modifier = Modifier.size(19.dp)
+        )
+    }
+}
+
+@Composable
+fun MotoExpandableChevron(
+    expanded: Boolean,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    tint: Color = MotoTheme.palette.textSecondary,
+    size: Dp = 20.dp
+) {
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "motoChevronRotation"
+    )
+    Icon(
+        imageVector = Icons.Rounded.KeyboardArrowDown,
+        contentDescription = contentDescription,
+        tint = tint,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer { rotationZ = rotation }
+    )
+}
+
+fun motoAccordionEnter(): EnterTransition =
+    expandVertically(
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        )
+    ) + fadeIn(tween(150))
+
+fun motoAccordionExit(): ExitTransition =
+    shrinkVertically(
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        )
+    ) + fadeOut(tween(120))
+
+@Composable
+fun EmptyStateBox(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    val palette = MotoTheme.palette
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 32.dp, horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = palette.textMuted,
+                modifier = Modifier.size(30.dp)
+            )
+            Text(
+                text = title,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.5.sp,
+                color = palette.textSecondary,
+                lineHeight = 18.sp
+            )
+            if (actionLabel != null && onAction != null) {
+                Spacer(Modifier.height(4.dp))
+                MotoPillButton(
+                    label = actionLabel,
+                    containerColor = palette.actionPrimaryBg,
+                    contentColor = palette.actionPrimaryFg,
+                    fontWeight = FontWeight.SemiBold,
+                    horizontalPadding = 16.dp,
+                    verticalPadding = 9.dp,
+                    haptic = HapticKind.CONFIRM,
+                    onClick = onAction
+                )
+            }
+        }
     }
 }
 
@@ -91,12 +356,12 @@ fun MotoSwitch(
 fun MotoTextField(
     value: String,
     onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
     placeholder: String = "",
     label: String? = null,
     singleLine: Boolean = true,
     maxLines: Int = if (singleLine) 1 else 3,
-    containerColor: Color = MotoTheme.palette.cardSurface,
-    modifier: Modifier = Modifier
+    containerColor: Color = MotoTheme.palette.cardSurface
 ) {
     val palette = MotoTheme.palette
     Column(
@@ -150,10 +415,10 @@ fun MotoTextField(
 fun MotoModalDialog(
     title: String,
     confirmLabel: String,
-    dismissLabel: String = "取消",
-    isDestructive: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    dismissLabel: String = stringResource(R.string.common_cancel),
+    isDestructive: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = MotoTheme.palette
@@ -188,37 +453,28 @@ fun MotoModalDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(palette.cardSurface)
-                            .tactileClickable(haptic = HapticKind.TICK, onClick = onDismiss)
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = dismissLabel,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textSecondary
-                        )
-                    }
+                    MotoPillButton(
+                        label = dismissLabel,
+                        containerColor = palette.cardSurface,
+                        contentColor = palette.textSecondary,
+                        fontSize = 13.5.sp,
+                        horizontalPadding = 18.dp,
+                        verticalPadding = 10.dp,
+                        haptic = HapticKind.TICK,
+                        onClick = onDismiss
+                    )
 
-                    val primaryBg = if (isDestructive) palette.danger else palette.actionPrimaryBg
-                    val primaryFg = if (isDestructive) Color.White else palette.actionPrimaryFg
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(primaryBg)
-                            .tactileClickable(haptic = HapticKind.CONFIRM, onClick = onConfirm)
-                            .padding(horizontal = 20.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = confirmLabel,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryFg
-                        )
-                    }
+                    MotoPillButton(
+                        label = confirmLabel,
+                        containerColor = if (isDestructive) palette.danger else palette.actionPrimaryBg,
+                        contentColor = if (isDestructive) palette.onAccent else palette.actionPrimaryFg,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        horizontalPadding = 20.dp,
+                        verticalPadding = 10.dp,
+                        haptic = HapticKind.CONFIRM,
+                        onClick = onConfirm
+                    )
                 }
             }
         }

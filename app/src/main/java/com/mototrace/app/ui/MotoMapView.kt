@@ -11,16 +11,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.exifinterface.media.ExifInterface
 import com.mototrace.app.compat.PermissionCompatHelper
 import com.mototrace.app.compat.StorageMaintenanceHelper
 import com.mototrace.app.data.MapStyle
 import com.mototrace.app.data.MapTileConfig
-import com.mototrace.app.data.db.RideEntity
 import com.mototrace.app.data.db.RidePhotoEntity
 import com.mototrace.app.data.db.TrackPointEntity
 import com.mototrace.app.util.CoordTransform
@@ -45,6 +44,8 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.pow
 
 private const val SRC_TRACKS = "moto-tracks-src"
@@ -99,7 +100,6 @@ private class MapHolder {
 
 @Composable
 fun MotoMapView(
-    rides: List<RideEntity>,
     trackSegments: Map<Long, List<TrackPointEntity>>,
     selectedRideId: Long?,
     viewportFocusedRideId: Long?,
@@ -118,8 +118,8 @@ fun MotoMapView(
     onClusterClick: (List<RidePhotoEntity>) -> Unit,
     onUserPanCenterChanged: (lat: Double, lon: Double, zoom: Double) -> Unit,
     onUserPanSettled: (lat: Double, lon: Double, zoom: Double) -> Unit,
-    onPhotoLoadError: (RidePhotoEntity) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPhotoLoadError: (RidePhotoEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -150,6 +150,11 @@ fun MotoMapView(
             trackSegments = trackSegments,
             useGcj02 = tileConfig.effectiveGcj02
         )
+        val loadBgArgb = if (isDarkTheme) {
+            DarkMotoPalette.bgCanvas.toArgb()
+        } else {
+            LightMotoPalette.bgCanvas.toArgb()
+        }
         val options = MapLibreMapOptions.createFromAttributes(context)
             .textureMode(true)
             .compassEnabled(false)
@@ -157,9 +162,9 @@ fun MotoMapView(
             .attributionEnabled(false)
             .rotateGesturesEnabled(true)
             .tiltGesturesEnabled(true)
-            .minZoomPreference(2.5)
-            .maxZoomPreference(19.5)
-            .foregroundLoadColor(if (isDarkTheme) Color.parseColor("#141416") else Color.parseColor("#ECEAE4"))
+            .minZoomPreference(MapViewportPolicy.MIN_ZOOM)
+            .maxZoomPreference(MapViewportPolicy.MAX_ZOOM)
+            .foregroundLoadColor(loadBgArgb)
             .localIdeographFontFamily("sans-serif")
             .camera(
                 CameraPosition.Builder()
@@ -183,15 +188,14 @@ fun MotoMapView(
                         zoomBucket = zInt
                     }
                     if (holder.isUserGesture && width > 0 && height > 0) {
-                        val visibleTop = currentTopPad.toFloat().coerceAtLeast(0f)
-                        val visibleBottom = (height - currentBotPad).toFloat().coerceAtLeast(visibleTop + 40f)
-                        val samplePt = PointF(width / 2f, (visibleTop + visibleBottom) * 0.5f)
-                        val rawLatLng = mlMap.projection.fromScreenLocation(samplePt)
-                        val (wLat, wLon) = if (currentUseGcj02) {
-                            CoordTransform.gcj02ToWgs84(rawLatLng.latitude, rawLatLng.longitude)
-                        } else {
-                            rawLatLng.latitude to rawLatLng.longitude
-                        }
+                        val (wLat, wLon) = resolveVisibleCenterWgs84(
+                            mlMap = mlMap,
+                            viewWidth = width,
+                            viewHeight = height,
+                            topOverlayPaddingPx = currentTopPad,
+                            bottomOverlayPaddingPx = currentBotPad,
+                            useGcj02 = currentUseGcj02
+                        )
                         currentOnUserPanMove(wLat, wLon, mlMap.cameraPosition.zoom)
                     }
                 }
@@ -203,15 +207,14 @@ fun MotoMapView(
                     }
                     if (holder.isUserGesture && width > 0 && height > 0) {
                         holder.isUserGesture = false
-                        val visibleTop = currentTopPad.toFloat().coerceAtLeast(0f)
-                        val visibleBottom = (height - currentBotPad).toFloat().coerceAtLeast(visibleTop + 40f)
-                        val samplePt = PointF(width / 2f, (visibleTop + visibleBottom) * 0.5f)
-                        val rawLatLng = mlMap.projection.fromScreenLocation(samplePt)
-                        val (wLat, wLon) = if (currentUseGcj02) {
-                            CoordTransform.gcj02ToWgs84(rawLatLng.latitude, rawLatLng.longitude)
-                        } else {
-                            rawLatLng.latitude to rawLatLng.longitude
-                        }
+                        val (wLat, wLon) = resolveVisibleCenterWgs84(
+                            mlMap = mlMap,
+                            viewWidth = width,
+                            viewHeight = height,
+                            topOverlayPaddingPx = currentTopPad,
+                            bottomOverlayPaddingPx = currentBotPad,
+                            useGcj02 = currentUseGcj02
+                        )
                         currentOnUserPanIdle(wLat, wLon, mlMap.cameraPosition.zoom)
                     }
                 }
@@ -260,7 +263,6 @@ fun MotoMapView(
                     }
                     false
                 }
-
             }
         }
     }
@@ -296,7 +298,9 @@ fun MotoMapView(
             val tTick = thumbRefreshTick
             if (sTick < 0 || tTick < 0) return@AndroidView
 
-            // 1. Style Loading & Automatic Chinese Vector Typography Upgrade
+            val useGcj02 = tileConfig.effectiveGcj02
+
+            // 1. Style Loading & Locale-Aware Vector Typography Upgrade
             val mapStyle = tileConfig.resolveStyle(isDarkTheme)
             val styleKey = mapStyle to isDarkTheme
             if (holder.appliedStyleKey != styleKey) {
@@ -306,7 +310,7 @@ fun MotoMapView(
                 holder.lastPhotosSignature = 0
                 val builder = mapStyle.toStyleBuilder()
                 mlMap.setStyle(builder) { loadedStyle ->
-                    upgradeVectorChineseLabelsAndPalette(loadedStyle, mapStyle)
+                    upgradeVectorLabelsAndPalette(loadedStyle, mapStyle)
                     ensureMotoDataLayers(loadedStyle, isDarkTheme)
                     styleTick++
                 }
@@ -316,14 +320,11 @@ fun MotoMapView(
             if (style != null && style.isFullyLoaded) {
                 ensureMotoDataLayers(style, isDarkTheme)
 
-                fun projectCoord(lat: Double, lon: Double): Pair<Double, Double> =
-                    if (tileConfig.effectiveGcj02) CoordTransform.wgs84ToGcj02(lat, lon) else (lat to lon)
-
                 // 2. Multi-Color Vector Polylines + Endpoints
                 val tracksSig = Triple(
                     trackSegments.entries.sumOf { (k, v) -> k.hashCode() * 31 + v.size },
                     Triple(selectedRideId, viewportFocusedRideId, isDarkTheme),
-                    tileConfig.effectiveGcj02
+                    useGcj02
                 ).hashCode()
 
                 if (holder.lastTracksGeoSignature != tracksSig) {
@@ -361,14 +362,11 @@ fun MotoMapView(
                             isSelected || isViewportFocus -> 1.0
                             else -> 0.90
                         }
-                        val casingOpacity = when {
-                            isDimmed -> 0.08
-                            else -> 0.55
-                        }
+                        val casingOpacity = if (isDimmed) 0.08 else 0.55
 
                         val coordsArr = JSONArray()
                         pts.forEach { pt ->
-                            val (plat, plon) = projectCoord(pt.lat, pt.lon)
+                            val (plat, plon) = projectToMapCoord(pt.lat, pt.lon, useGcj02)
                             coordsArr.put(JSONArray().put(plon).put(plat))
                         }
 
@@ -394,10 +392,14 @@ fun MotoMapView(
                         )
 
                         if (isSelected || trackSegments.size == 1) {
-                            val (sLat, sLon) = projectCoord(pts.first().lat, pts.first().lon)
-                            val (eLat, eLon) = projectCoord(pts.last().lat, pts.last().lon)
-                            endpointFeatures.put(pointFeature(sLat, sLon, JSONObject().put("color", "#22C55E")))
-                            endpointFeatures.put(pointFeature(eLat, eLon, JSONObject().put("color", hexColor)))
+                            val (sLat, sLon) = projectToMapCoord(pts.first().lat, pts.first().lon, useGcj02)
+                            val (eLat, eLon) = projectToMapCoord(pts.last().lat, pts.last().lon, useGcj02)
+                            endpointFeatures.put(
+                                pointFeature(sLat, sLon, JSONObject().put("color", MotoMapColors.StartEndpointHex))
+                            )
+                            endpointFeatures.put(
+                                pointFeature(eLat, eLon, JSONObject().put("color", hexColor))
+                            )
                         }
                     }
 
@@ -411,7 +413,7 @@ fun MotoMapView(
                 val activeDot = scrubLocation ?: liveLocation
                 val cursorFeatures = JSONArray()
                 if (activeDot != null) {
-                    val (dLat, dLon) = projectCoord(activeDot.first, activeDot.second)
+                    val (dLat, dLon) = projectToMapCoord(activeDot.first, activeDot.second, useGcj02)
                     val dotColor = if (selectedRideId != null) {
                         val c = RideTrackColors.colorForRide(
                             selectedRideId,
@@ -445,7 +447,7 @@ fun MotoMapView(
                 val photosSig = Triple(
                     if (showPhotos) photos.hashCode() else 0,
                     activeZoom to isDarkTheme,
-                    tileConfig.effectiveGcj02 to tTick
+                    useGcj02 to tTick
                 ).hashCode()
 
                 if (holder.lastPhotosSignature != photosSig) {
@@ -454,7 +456,9 @@ fun MotoMapView(
                     val photoFeatures = JSONArray()
 
                     if (showPhotos && photos.isNotEmpty()) {
-                        val clusters = clusterPhotosByZoom(photos, activeZoom, ::projectCoord)
+                        val clusters = clusterPhotosByZoom(photos, activeZoom) { lat, lon ->
+                            projectToMapCoord(lat, lon, useGcj02)
+                        }
                         clusters.forEach { cluster ->
                             val coverPhoto = cluster.cover
                             val uriKey = coverPhoto.contentUri
@@ -514,16 +518,12 @@ fun MotoMapView(
             // 5. Camera Framing & Focus Animations (Accounting for Top HUD & Bottom Sheet Padding!)
             if (focusTarget != null && focusTarget != holder.lastFocusTarget) {
                 holder.lastFocusTarget = focusTarget
-                val (fLat, fLon) = if (tileConfig.effectiveGcj02) {
-                    CoordTransform.wgs84ToGcj02(focusTarget.first, focusTarget.second)
-                } else {
-                    focusTarget
-                }
+                val (fLat, fLon) = projectToMapCoord(focusTarget.first, focusTarget.second, useGcj02)
                 mlMap.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
                         CameraPosition.Builder()
                             .target(LatLng(fLat, fLon))
-                            .zoom(maxOf(mlMap.cameraPosition.zoom, 15.2))
+                            .zoom(maxOf(mlMap.cameraPosition.zoom, MapViewportPolicy.FOCUS_MIN_ZOOM))
                             .padding(
                                 0.0,
                                 topOverlayPaddingPx.toDouble(),
@@ -545,11 +545,7 @@ fun MotoMapView(
                     trackSegments.values.flatten()
                 }
                 val latLngs = targetPts.map {
-                    val (plat, plon) = if (tileConfig.effectiveGcj02) {
-                        CoordTransform.wgs84ToGcj02(it.lat, it.lon)
-                    } else {
-                        it.lat to it.lon
-                    }
+                    val (plat, plon) = projectToMapCoord(it.lat, it.lon, useGcj02)
                     LatLng(plat, plon)
                 }
 
@@ -569,13 +565,9 @@ fun MotoMapView(
                     }
                 } else if (liveLocation != null) {
                     holder.lastFitTrigger = fitTrigger
-                    val (lLat, lLon) = if (tileConfig.effectiveGcj02) {
-                        CoordTransform.wgs84ToGcj02(liveLocation.first, liveLocation.second)
-                    } else {
-                        liveLocation
-                    }
+                    val (lLat, lLon) = projectToMapCoord(liveLocation.first, liveLocation.second, useGcj02)
                     mlMap.animateCamera(
-                        CameraUpdateFactory.newLatLngZoom(LatLng(lLat, lLon), 14.5),
+                        CameraUpdateFactory.newLatLngZoom(LatLng(lLat, lLon), MapViewportPolicy.LIVE_FIT_ZOOM),
                         450
                     )
                 }
@@ -584,34 +576,53 @@ fun MotoMapView(
     )
 }
 
+private fun projectToMapCoord(lat: Double, lon: Double, useGcj02: Boolean): Pair<Double, Double> =
+    if (useGcj02) CoordTransform.wgs84ToGcj02(lat, lon) else (lat to lon)
+
+private fun resolveVisibleCenterWgs84(
+    mlMap: MapLibreMap,
+    viewWidth: Int,
+    viewHeight: Int,
+    topOverlayPaddingPx: Int,
+    bottomOverlayPaddingPx: Int,
+    useGcj02: Boolean
+): Pair<Double, Double> {
+    val visibleTop = topOverlayPaddingPx.toFloat().coerceAtLeast(0f)
+    val visibleBottom = (viewHeight - bottomOverlayPaddingPx).toFloat().coerceAtLeast(visibleTop + 40f)
+    val samplePt = PointF(viewWidth / 2f, (visibleTop + visibleBottom) * 0.5f)
+    val rawLatLng = mlMap.projection.fromScreenLocation(samplePt)
+    return if (useGcj02) {
+        CoordTransform.gcj02ToWgs84(rawLatLng.latitude, rawLatLng.longitude)
+    } else {
+        rawLatLng.latitude to rawLatLng.longitude
+    }
+}
+
 /**
- * Prefers Chinese labels and preserves the dark palette override for URLs containing "dark".
+ * Localizes vector map labels to the active system locale and applies the dark charcoal canvas override.
  */
-private fun upgradeVectorChineseLabelsAndPalette(
+private fun upgradeVectorLabelsAndPalette(
     style: Style,
     definition: MapStyle
 ) {
-    val zhExpr = Expression.coalesce(
-        Expression.get("name:zh"),
-        Expression.get("name:zh-Hans"),
-        Expression.get("name")
-    )
+    val labelKeys = MapViewportPolicy.preferredVectorLabelKeys(Locale.getDefault())
+    val localizedExpr = Expression.coalesce(*labelKeys.map { Expression.get(it) }.toTypedArray())
 
     style.layers.forEach { layer ->
         when (layer) {
             is BackgroundLayer -> {
                 if (definition is MapStyle.Remote && definition.url.contains("dark")) {
                     runCatching {
-                        layer.setProperties(PropertyFactory.backgroundColor(Color.parseColor("#16171A")))
+                        layer.setProperties(PropertyFactory.backgroundColor(MotoMapColors.DarkVectorBgArgb))
                     }
                 }
             }
             is SymbolLayer -> {
                 // Only localize label layers that don't display highway route shield numbers (ref)
-                val lid = layer.id.lowercase()
+                val lid = layer.id.lowercase(Locale.ROOT)
                 if (!lid.contains("shield") && !lid.contains("oneway")) {
                     runCatching {
-                        layer.setProperties(PropertyFactory.textField(zhExpr))
+                        layer.setProperties(PropertyFactory.textField(localizedExpr))
                     }
                 }
             }
@@ -624,7 +635,7 @@ private fun ensureMotoDataLayers(style: Style, isDarkTheme: Boolean) {
         style.addSource(GeoJsonSource(SRC_TRACKS, emptyFeatureCollection()))
     }
     if (style.getLayer(LYR_TRACKS_CASING) == null) {
-        val casingColor = if (isDarkTheme) "#0B0C0E" else "#FFFFFF"
+        val casingColor = if (isDarkTheme) MotoMapColors.DarkCasingHex else MotoMapColors.LightCasingHex
         style.addLayer(
             LineLayer(LYR_TRACKS_CASING, SRC_TRACKS).withProperties(
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
@@ -654,7 +665,7 @@ private fun ensureMotoDataLayers(style: Style, isDarkTheme: Boolean) {
         style.addLayer(
             CircleLayer(LYR_ENDPOINTS_RING, SRC_ENDPOINTS).withProperties(
                 PropertyFactory.circleRadius(6.5f),
-                PropertyFactory.circleColor("#FFFFFF")
+                PropertyFactory.circleColor(MotoMapColors.MarkerRingHex)
             )
         )
     }
@@ -697,7 +708,7 @@ private fun ensureMotoDataLayers(style: Style, isDarkTheme: Boolean) {
         style.addLayer(
             CircleLayer(LYR_CURSOR_RING, SRC_CURSOR).withProperties(
                 PropertyFactory.circleRadius(8.5f),
-                PropertyFactory.circleColor("#FFFFFF")
+                PropertyFactory.circleColor(MotoMapColors.MarkerRingHex)
             )
         )
     }
@@ -737,19 +748,19 @@ private fun resolveInitialViewport(
     useGcj02: Boolean
 ): Pair<LatLng, Double> {
     fun project(lat: Double, lon: Double): LatLng {
-        val (plat, plon) = if (useGcj02) CoordTransform.wgs84ToGcj02(lat, lon) else (lat to lon)
+        val (plat, plon) = projectToMapCoord(lat, lon, useGcj02)
         return LatLng(plat, plon)
     }
 
     if (liveLocation != null) {
-        return project(liveLocation.first, liveLocation.second) to 13.0
+        return project(liveLocation.first, liveLocation.second) to MapViewportPolicy.LIVE_LOCATION_INIT_ZOOM
     }
 
     val allPts = trackSegments.values.flatten()
     if (allPts.isNotEmpty()) {
         val avgLat = allPts.map { it.lat }.average()
         val avgLon = allPts.map { it.lon }.average()
-        return project(avgLat, avgLon) to 4.2
+        return project(avgLat, avgLon) to MapViewportPolicy.TRACK_OVERVIEW_INIT_ZOOM
     }
 
     val perms = PermissionCompatHelper.inspect(context)
@@ -767,11 +778,12 @@ private fun resolveInitialViewport(
             }
             .maxByOrNull { it.time }
         if (sysLoc != null) {
-            return project(sysLoc.latitude, sysLoc.longitude) to 11.5
+            return project(sysLoc.latitude, sysLoc.longitude) to MapViewportPolicy.LAST_KNOWN_INIT_ZOOM
         }
     }
 
-    return LatLng(30.5, 104.5) to 3.8
+    val (fallbackLat, fallbackLon) = MapViewportPolicy.resolveFallbackCenter(TimeZone.getDefault().rawOffset)
+    return LatLng(fallbackLat, fallbackLon) to MapViewportPolicy.FALLBACK_GLOBAL_ZOOM
 }
 
 private fun clusterPhotosByZoom(
@@ -871,7 +883,7 @@ private fun buildPolaroidPinBitmap(
 
     // Drop shadow + frame
     paint.color = frameBgColor
-    paint.setShadowLayer(4.5f * d, 0f, 2f * d, Color.argb(120, 0, 0, 0))
+    paint.setShadowLayer(4.5f * d, 0f, 2f * d, MotoMapColors.PinShadowArgb)
     canvas.drawRoundRect(frameRect, cornerRadius, cornerRadius, paint)
 
     val ptrPath = Path().apply {
@@ -897,7 +909,7 @@ private fun buildPolaroidPinBitmap(
         val sy = (thumb.height - srcSize) / 2
         canvas.drawBitmap(thumb, Rect(sx, sy, sx + srcSize, sy + srcSize), imgRect, Paint(Paint.FILTER_BITMAP_FLAG))
     } else {
-        paint.color = Color.rgb(52, 55, 62)
+        paint.color = MotoMapColors.PinPlaceholderArgb
         canvas.drawRect(imgRect, paint)
     }
     canvas.restore()

@@ -12,13 +12,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.mototrace.app.data.AppThemeMode
+import com.mototrace.app.data.MapStyleColors
 
 /**
  * Unified MotoTrace Tonal Design System (Dark + Light + System Auto).
  *
  * - Dark: Warm Neutral Charcoal (#141416 / #1B1C1F / #25272C) — zero bluish-slate or M3 purple cast.
  * - Light: Warm Limestone Paper (#ECEAE4 / #F8F7F3 / #EEECE6) — soft, glare-free outdoor legibility.
- * - Multi-Route Spectrum: Curated expedition colors inspired by the /moto/ footprint atlas.
+ * - Multi-Route Spectrum: Curated expedition colors with crisp contrast on both dark & light maps.
  */
 @Immutable
 data class MotoPalette(
@@ -36,19 +37,19 @@ data class MotoPalette(
     val actionPrimaryBg: Color,
     val actionPrimaryFg: Color,
     val accent: Color,
+    val onAccent: Color,
     val accentSoft: Color,
     val statusReady: Color,
+    val statusWarning: Color,
     val danger: Color,
     val dragHandle: Color,
     val divider: Color,
-    val mapPinFrameBg: Int,
-    val trackPrimaryArgb: Int,
-    val trackMutedArgb: Int
+    val mapPinFrameBg: Int
 )
 
 val DarkMotoPalette = MotoPalette(
     isDark = true,
-    bgCanvas = Color(0xFF141416),
+    bgCanvas = Color(MapStyleColors.DARK_CANVAS_ARGB),
     sheetSurface = Color(0xFF1B1C1F),
     cardSurface = Color(0xFF25272C),
     cardElevated = Color(0xFF2E3137),
@@ -59,21 +60,21 @@ val DarkMotoPalette = MotoPalette(
     textSecondary = Color(0xFFA1A1AA),
     textMuted = Color(0xFF71717A),
     actionPrimaryBg = Color(0xFFF2F2F0),
-    actionPrimaryFg = Color(0xFF141416),
+    actionPrimaryFg = Color(MapStyleColors.DARK_CANVAS_ARGB),
     accent = Color(0xFFF26B3A),
+    onAccent = Color.White,
     accentSoft = Color(0x26F26B3A),
     statusReady = Color(0xFF6DD58C),
+    statusWarning = Color(0xFFD97706),
     danger = Color(0xFFFB7185),
     dragHandle = Color(0x38FFFFFF),
     divider = Color(0x18FFFFFF),
-    mapPinFrameBg = Color(0xFF25272C).toArgb(),
-    trackPrimaryArgb = Color(0xFFF26B3A).toArgb(),
-    trackMutedArgb = Color(0xFF757882).toArgb()
+    mapPinFrameBg = Color(0xFF25272C).toArgb()
 )
 
 val LightMotoPalette = MotoPalette(
     isDark = false,
-    bgCanvas = Color(0xFFECEAE4),
+    bgCanvas = Color(MapStyleColors.LIGHT_CANVAS_ARGB),
     sheetSurface = Color(0xFFF8F7F3),
     cardSurface = Color(0xFFEEECE6),
     cardElevated = Color(0xFFFFFFFF),
@@ -86,45 +87,77 @@ val LightMotoPalette = MotoPalette(
     actionPrimaryBg = Color(0xFF18181B),
     actionPrimaryFg = Color(0xFFFAF9F6),
     accent = Color(0xFFE05624),
+    onAccent = Color.White,
     accentSoft = Color(0x1FE05624),
     statusReady = Color(0xFF16A34A),
+    statusWarning = Color(0xFFD97706),
     danger = Color(0xFFE11D48),
     dragHandle = Color(0x2E18181B),
     divider = Color(0x1618181B),
-    mapPinFrameBg = Color(0xFFFAF9F6).toArgb(),
-    trackPrimaryArgb = Color(0xFFE05624).toArgb(),
-    trackMutedArgb = Color(0xFF858178).toArgb()
+    mapPinFrameBg = Color(0xFFFAF9F6).toArgb()
 )
 
 /**
- * Curated multi-track color spectrum matching the user's /moto/ footprint blog aesthetic,
- * with distinct hues across consecutive rides and crisp contrast on both dark & light vector maps.
+ * Theme-invariant dark media overlay tokens for photo cards, altitude badges, and fullscreen lightbox.
+ */
+object MotoOverlayColors {
+    val StageBackdrop = Color.Black
+    val LightboxBackdrop = Color(0xFF0A0A0C)
+    val ControlSurface = Color(0xFF23252A)
+    val BadgeScrim = Color(0xAD141416)
+    val PhotoScrimEnd = Color(0xB30E0E10)
+    val OnMediaPrimary = Color(0xFFF4F4F6)
+    val OnMediaSecondary = Color(0xFFD4D4D8)
+    val OnMediaMuted = Color(0xFFA1A1AA)
+}
+
+/**
+ * Centralized map layer & swatch preview tokens shared across MapLibre layers and Settings swatches.
+ */
+object MotoMapColors {
+    val DarkVectorBgArgb: Int = MapStyleColors.DARK_VECTOR_BG_ARGB.toInt()
+    const val DarkCasingHex = "#0B0C0E"
+    const val LightCasingHex = "#FFFFFF"
+    const val MarkerRingHex = "#FFFFFF"
+    const val StartEndpointHex = "#22C55E"
+    const val PinShadowArgb: Int = 0x78000000
+    val PinPlaceholderArgb: Int = Color(0xFF34373E).toArgb()
+
+    val SwatchDark = Color(0xFF17181B)
+    val SwatchLight = Color(MapStyleColors.LIGHT_CANVAS_ARGB)
+    val SwatchSatellite = Color(0xFF1B2B21)
+    val SwatchRoute = DarkMotoPalette.accent
+}
+
+/**
+ * Curated multi-track color spectrum with distinct hues across consecutive rides and crisp contrast
+ * on both dark & light vector maps.
  */
 object RideTrackColors {
     private val darkSpectrum = listOf(
-        Color(0xFF38BDF8), // 高原冰川蓝 (Tibet Sky)
-        Color(0xFFF26B3A), // 落日赤陶橙 (Sunset Terracotta)
-        Color(0xFF10B981), // 琼州翡翠绿 (Tropical Emerald)
-        Color(0xFFF59E0B), // 山海琥珀金 (Coastal Amber)
-        Color(0xFFA78BFA), // 群山暮光紫 (Dabie Violet)
-        Color(0xFFFB7185), // 海岸珊瑚粉 (Chaoshan Coral)
-        Color(0xFF2DD4BF), // 峡谷松石青 (Nujiang Teal)
-        Color(0xFF60A5FA), // 圣湖晴空蓝 (Namtso Azure)
-        Color(0xFFFBBF24), // 金沙暖黄   (Jinsha Gold)
-        Color(0xFF34D399)  // 林海松翠   (Lulang Mint)
+        Color(0xFF38BDF8),
+        Color(0xFFF26B3A),
+        Color(0xFF10B981),
+        Color(0xFFF59E0B),
+        Color(0xFFA78BFA),
+        Color(0xFFFB7185),
+        Color(0xFF2DD4BF),
+        Color(0xFF60A5FA),
+        Color(0xFFFBBF24),
+        Color(0xFF34D399)
     )
 
     private val lightSpectrum = listOf(
-        Color(0xFF0284C7), // 高原冰川蓝 (Deep Sky)
-        Color(0xFFE05624), // 落日赤陶橙 (Deep Terracotta)
-        Color(0xFF059669), // 琼州翡翠绿 (Deep Emerald)
-        Color(0xFFD97706), // 山海琥珀金 (Deep Amber)
-        Color(0xFF7C3AED), // 群山暮光紫 (Deep Violet)
-        Color(0xFFE11D48), // 海岸珊瑚粉 (Deep Rose)
-        Color(0xFF0D9488), // 峡谷松石青 (Deep Teal)
-        Color(0xFF2563EB), // 圣湖晴空蓝 (Royal Blue)
-        Color(0xFFCA8A04), // 金沙暖黄   (Ochre Gold)
-        Color(0xFF16A34A)  // 林海松翠   (Forest Green)
+        Color(0xFF0284C7),
+        Color(0xFFE05624),
+        Color(0xFF059669),
+        Color(0xFFD97706),
+        Color(0xFF7C3AED),
+        Color(0xFFE11D48),
+        Color(0xFF0D9488),
+        Color(0xFF2563EB),
+        Color(0xFFCA8A04),
+        Color(0xFF16A34A)
     )
 
     fun colorForRide(rideId: Long, isDark: Boolean = true): Color {
@@ -144,7 +177,7 @@ val LocalMotoPalette = staticCompositionLocalOf { DarkMotoPalette }
 
 private val DarkM3Scheme = darkColorScheme(
     primary = DarkMotoPalette.accent,
-    onPrimary = Color.White,
+    onPrimary = DarkMotoPalette.onAccent,
     secondary = DarkMotoPalette.statusReady,
     surface = DarkMotoPalette.sheetSurface,
     surfaceVariant = DarkMotoPalette.cardSurface,
@@ -164,7 +197,7 @@ private val DarkM3Scheme = darkColorScheme(
 
 private val LightM3Scheme = lightColorScheme(
     primary = LightMotoPalette.accent,
-    onPrimary = Color.White,
+    onPrimary = LightMotoPalette.onAccent,
     secondary = LightMotoPalette.statusReady,
     surface = LightMotoPalette.sheetSurface,
     surfaceVariant = LightMotoPalette.cardSurface,

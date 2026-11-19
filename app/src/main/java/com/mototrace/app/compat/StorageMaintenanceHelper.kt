@@ -29,6 +29,7 @@ object StorageMaintenanceHelper {
 
     /** 20 MB ceiling: plenty of road tiles for no-signal mountain passes, without unbounded growth. */
     const val MAX_AMBIENT_MAP_CACHE_BYTES: Long = 20L * 1024L * 1024L
+    const val MIN_CLEARABLE_CACHE_BYTES: Long = 64L * 1024L
 
     private val mapLibreInitialized = AtomicBoolean(false)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -114,7 +115,7 @@ object StorageMaintenanceHelper {
     fun formatSizeLabel(bytes: Long): String {
         val mb = bytes.toDouble() / (1024.0 * 1024.0)
         return when {
-            bytes < 64L * 1024L -> "0.0 MB"
+            bytes < MIN_CLEARABLE_CACHE_BYTES -> "0.0 MB"
             mb < 10.0 -> String.format(Locale.US, "%.1f MB", mb)
             else -> String.format(Locale.US, "%.0f MB", mb)
         }

@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,24 +28,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.mototrace.app.R
 import com.mototrace.app.data.db.RideMusicSegmentEntity
 import com.mototrace.app.data.db.RidePhotoEntity
 import com.mototrace.app.domain.RideSoundtrackMatcher
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.abs
-
-private val lbTimeFmt = DateTimeFormatter.ofPattern("yyyy.MM.dd  HH:mm")
-    .withZone(ZoneId.systemDefault())
 
 /**
  * Full-bleed edge-to-edge immersive photo lightbox rendered directly inside the Activity's
@@ -123,7 +117,7 @@ fun PhotoLightboxDialog(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(50f)
-            .background(Color(0xFF0A0A0C).copy(alpha = backdropAlpha))
+            .background(MotoOverlayColors.LightboxBackdrop.copy(alpha = backdropAlpha))
             .pointerInput(Unit) {
                 // Consume background taps so clicks never fall through to map/sheet below
                 detectTapGestures { }
@@ -176,17 +170,23 @@ fun PhotoLightboxDialog(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "${safePage + 1} / ${photos.size}",
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        color = Color(0xFFF4F4F6),
+                        text = stringResource(R.string.lightbox_counter, safePage + 1, photos.size),
+                        style = TabularStyle,
+                        color = MotoOverlayColors.OnMediaPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp
                     )
-                    val altMeta = current.altitudeM?.let { "  ·  海拔 ${it.toInt()} 米" } ?: ""
-                    val srcMeta = if (current.isInterpolated) "  ·  轨迹时间匹配" else "  ·  原图定位"
+                    val metaParts = listOfNotNull(
+                        formatLightboxDate(current.takenAtMs),
+                        current.altitudeM?.let { stringResource(R.string.fmt_altitude_long, it.toInt()) },
+                        stringResource(
+                            if (current.isInterpolated) R.string.lightbox_source_interpolated
+                            else R.string.lightbox_source_exif
+                        )
+                    )
                     Text(
-                        text = "${lbTimeFmt.format(Instant.ofEpochMilli(current.takenAtMs))}$altMeta$srcMeta",
-                        color = Color(0xFFA1A1AA),
+                        text = metaParts.joinToString(stringResource(R.string.notif_part_sep)),
+                        color = MotoOverlayColors.OnMediaMuted,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -205,7 +205,7 @@ fun PhotoLightboxDialog(
                             )
                             Text(
                                 text = matchedSong.displayLabel,
-                                color = Color(0xFFD4D4D8),
+                                color = MotoOverlayColors.OnMediaSecondary,
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -218,20 +218,20 @@ fun PhotoLightboxDialog(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF23252A))
+                        .background(MotoOverlayColors.ControlSurface)
                         .tactileClickable(haptic = HapticKind.TICK, onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = Color(0xFFF4F4F6),
+                        contentDescription = stringResource(R.string.common_close),
+                        tint = MotoOverlayColors.OnMediaPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            // 2. Strictly Bounded Center Photo Stage (never overlaps top bar or bottom filmstrip!)
+            // 2. Strictly Bounded Center Photo Stage (never overlaps top bar or bottom filmstrip)
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
@@ -264,7 +264,7 @@ fun PhotoLightboxDialog(
                 }
             }
 
-            // 3. Dedicated Bottom Controls + Filmstrip (never covered by photo!)
+            // 3. Dedicated Bottom Controls + Filmstrip (never covered by photo)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -273,33 +273,18 @@ fun PhotoLightboxDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xFF23252A),
-                    modifier = Modifier.tactileClickable(
-                        haptic = HapticKind.CONFIRM,
-                        onClick = { onLocateOnMap(current) }
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = null,
-                            tint = palette.accent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "在地图弯道中定位",
-                            color = Color(0xFFF4F4F6),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
+                MotoPillButton(
+                    label = stringResource(R.string.lightbox_locate_on_map),
+                    containerColor = MotoOverlayColors.ControlSurface,
+                    contentColor = MotoOverlayColors.OnMediaPrimary,
+                    leadingIcon = Icons.Rounded.MyLocation,
+                    leadingIconTint = palette.accent,
+                    leadingIconSize = 16.dp,
+                    horizontalPadding = 16.dp,
+                    verticalPadding = 9.dp,
+                    haptic = HapticKind.CONFIRM,
+                    onClick = { onLocateOnMap(current) }
+                )
 
                 if (photos.size > 1) {
                     LazyRow(
