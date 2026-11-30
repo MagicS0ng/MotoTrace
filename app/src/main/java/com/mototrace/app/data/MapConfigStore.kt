@@ -21,7 +21,6 @@ data class MapTileConfig(
     val presetId: String = BuiltinMapPreset.defaultPreset.id,
     val customUrlTemplate: String = "",
     val useGcj02Offset: Boolean = false,
-    val activeGpsBoost: Boolean = false,
     val enableBluetoothAssist: Boolean = true,
     val selectedHeadsetKeys: Set<String> = emptySet(),
     val enableNavKeepAliveAssist: Boolean = true,
@@ -65,7 +64,6 @@ class MapConfigStore(context: Context) {
         private const val KEY_PRESET_ID = "preset_id_v4"
         private const val KEY_CUSTOM_URL = "custom_url"
         private const val KEY_USE_GCJ02 = "use_gcj02_v4"
-        private const val KEY_ACTIVE_GPS_BOOST = "active_gps_boost"
         private const val KEY_ENABLE_BT_ASSIST = "enable_bt_assist"
         private const val KEY_SELECTED_HEADSET_MACS = "selected_headset_macs_v2"
         private const val KEY_ENABLE_NAV_KEEPALIVE = "enable_nav_keepalive_assist"
@@ -85,7 +83,6 @@ class MapConfigStore(context: Context) {
             presetId = preset.id,
             customUrlTemplate = prefs.getString(KEY_CUSTOM_URL, "") ?: "",
             useGcj02Offset = prefs.getBoolean(KEY_USE_GCJ02, preset.defaultGcj02),
-            activeGpsBoost = prefs.getBoolean(KEY_ACTIVE_GPS_BOOST, false),
             enableBluetoothAssist = prefs.getBoolean(KEY_ENABLE_BT_ASSIST, true),
             selectedHeadsetKeys = prefs.getStringSet(KEY_SELECTED_HEADSET_MACS, emptySet())?.toSet().orEmpty(),
             enableNavKeepAliveAssist = prefs.getBoolean(KEY_ENABLE_NAV_KEEPALIVE, true),
@@ -99,7 +96,6 @@ class MapConfigStore(context: Context) {
             .putString(KEY_PRESET_ID, newConfig.presetId)
             .putString(KEY_CUSTOM_URL, newConfig.customUrlTemplate.trim())
             .putBoolean(KEY_USE_GCJ02, newConfig.useGcj02Offset)
-            .putBoolean(KEY_ACTIVE_GPS_BOOST, newConfig.activeGpsBoost)
             .putBoolean(KEY_ENABLE_BT_ASSIST, newConfig.enableBluetoothAssist)
             .putStringSet(KEY_SELECTED_HEADSET_MACS, newConfig.selectedHeadsetKeys)
             .putBoolean(KEY_ENABLE_NAV_KEEPALIVE, newConfig.enableNavKeepAliveAssist)

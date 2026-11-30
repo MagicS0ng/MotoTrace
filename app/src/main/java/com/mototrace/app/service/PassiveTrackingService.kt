@@ -1,7 +1,6 @@
 package com.mototrace.app.service
 
 import android.annotation.SuppressLint
-import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
@@ -27,8 +26,6 @@ import com.mototrace.app.data.db.RideEntity
 import com.mototrace.app.data.db.RideMusicSegmentEntity
 import com.mototrace.app.data.db.RideStatus
 import com.mototrace.app.data.db.TrackPointEntity
-import com.mototrace.app.domain.DetectedTransport
-import com.mototrace.app.domain.MotoHardwareSensorMonitor
 import com.mototrace.app.domain.RawFix
 import com.mototrace.app.domain.RideContextSignals
 import com.mototrace.app.domain.RideSoundtrackSession
@@ -53,14 +50,11 @@ data class TrackingRuntimeState(
     val liveDistanceMeters: Double = 0.0,
     val liveMaxAltM: Double = 0.0,
     val candidateMeters: Double = 0.0,
-    val motoConfidence: Float = 0f,
     val isBluetoothExclusiveMode: Boolean = false,
     val hasConfiguredHeadsets: Boolean = false,
     val isSelectedHeadsetConnected: Boolean = false,
     val connectedHeadsetName: String? = null,
     val isNavKeepAliveActive: Boolean = false,
-    val lastRejectedTransport: DetectedTransport = DetectedTransport.UNKNOWN,
-    val lastRejectedAtMs: Long = 0L,
     val lastSpeedKmh: Float = 0f,
     val lastFixLat: Double? = null,
     val lastFixLon: Double? = null,
@@ -137,7 +131,6 @@ class PassiveTrackingService : Service() {
     private val stateMachine = RideStateMachine()
     private val soundtrackSession = RideSoundtrackSession()
     private var locationManager: LocationManager? = null
-    private lateinit var sensorMonitor: MotoHardwareSensorMonitor
     private var isListenerRegistered = false
     private var registeredWithBoost = false
     private var watchdogJob: Job? = null
@@ -170,7 +163,6 @@ class PassiveTrackingService : Service() {
         super.onCreate()
         createNotificationChannel()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        sensorMonitor = MotoHardwareSensorMonitor(this)
 
         val app = application as? MotoTraceApp
         val store = app?.mapConfigStore
@@ -180,7 +172,7 @@ class PassiveTrackingService : Service() {
         if (store != null) {
             serviceScope.launch(Dispatchers.Main) {
                 store.config.collect { cfg ->
-                    val sig = "btExcl=${cfg.enableBluetoothAssist},sel=${cfg.selectedHeadsetKeys.size},nav=${cfg.enableNavKeepAliveAssist},gpsBoost=${cfg.activeGpsBoost}"
+                    val sig = "btExcl=${cfg.enableBluetoothAssist},sel=${cfg.selectedHeadsetKeys.size},nav=${cfg.enableNavKeepAliveAssist}"
                     if (sig != lastLoggedConfigSig) {
                         lastLoggedConfigSig = sig
                         DiagnosticLogManager.log("CFG", "Preferences applied: $sig")
@@ -188,9 +180,9 @@ class PassiveTrackingService : Service() {
                     btHelper?.refreshActiveState()
                     val now = System.currentTimeMillis()
                     val ctx = syncContextFieldsToRuntime(now, allowFgsQuery = false)
-                    abortCandidateIfBlockedByExclusiveBt(ctx)
+                    abortCandidateIfBlockedByGate(ctx)
                     refreshLocationRegistrationIfNeeded()
-                    syncSensorDutyCycle(now, ctx)
+                    syncMediaDutyCycle()
                     if (_runtimeState.value.isServiceRunning) {
                         updateNotification()
                     }
@@ -203,9 +195,9 @@ class PassiveTrackingService : Service() {
                 btHelper.state.collect {
                     val now = System.currentTimeMillis()
                     val ctx = syncContextFieldsToRuntime(now, allowFgsQuery = false)
-                    abortCandidateIfBlockedByExclusiveBt(ctx)
+                    abortCandidateIfBlockedByGate(ctx)
                     refreshLocationRegistrationIfNeeded()
-                    syncSensorDutyCycle(now, ctx)
+                    syncMediaDutyCycle()
                     if (_runtimeState.value.isServiceRunning) {
                         updateNotification()
                     }
@@ -223,21 +215,19 @@ class PassiveTrackingService : Service() {
         }
     }
 
-    private fun abortCandidateIfBlockedByExclusiveBt(ctx: RideContextSignals) {
-        if (ctx.isBluetoothExclusiveMode &&
-            !ctx.isSelectedHeadsetConnected &&
+    private fun abortCandidateIfBlockedByGate(ctx: RideContextSignals) {
+        if (!stateMachine.isAutoTriggerAllowed(ctx) &&
             stateMachine.phase == RideStateMachine.Phase.CANDIDATE
         ) {
             DiagnosticLogManager.log(
                 "RIDE",
-                "Aborted CANDIDATE -> IDLE because exclusive Bluetooth headset disconnected"
+                "Aborted CANDIDATE -> IDLE because trigger gate became inactive"
             )
             stateMachine.resetToIdle()
             soundtrackSession.reset()
             _runtimeState.value = _runtimeState.value.copy(
                 phase = RideStateMachine.Phase.IDLE,
                 candidateMeters = 0.0,
-                motoConfidence = 0f,
                 currentPlayingSong = null
             )
         }
@@ -248,13 +238,7 @@ class PassiveTrackingService : Service() {
         val cfg = app.mapConfigStore.config.value
         val btConnected = cfg.enableBluetoothAssist &&
             app.bluetoothHelper.state.value.isSelectedHeadsetConnected
-        return if (cfg.enableBluetoothAssist) {
-            // In exclusive Bluetooth mode: zero active GNSS wakeups when headset is disconnected
-            // and no ride is active; automatically lock GNSS once selected headset connects or a ride is active.
-            btConnected || activeRideId != null
-        } else {
-            cfg.activeGpsBoost
-        }
+        return btConnected || activeRideId != null
     }
 
     private fun refreshLocationRegistrationIfNeeded() {
@@ -272,7 +256,6 @@ class PassiveTrackingService : Service() {
         val btExclusive = cfg.enableBluetoothAssist
 
         val bt = if (btExclusive) app.bluetoothHelper.state.value else null
-        // When Bluetooth exclusive mode is enabled, ALL other passive detections are muted.
         val nav = if (!btExclusive && cfg.enableNavKeepAliveAssist) {
             app.navKeepAliveDetector.snapshot(nowMs, allowFgsQuery = allowFgsQuery)
         } else {
@@ -285,8 +268,7 @@ class PassiveTrackingService : Service() {
             isSelectedHeadsetConnected = bt?.isSelectedHeadsetConnected == true,
             connectedHeadsetName = bt?.connectedDeviceName,
             lastHeadsetDisconnectedAtMs = bt?.lastSelectedDisconnectedAtMs ?: 0L,
-            isNavKeepAliveActive = nav?.isNavigationLikelyActive == true,
-            isConfirmedMapAppRunning = nav?.isConfirmedMapAppRunning == true
+            isNavigationActive = nav?.isNavigationActive == true
         )
     }
 
@@ -297,7 +279,7 @@ class PassiveTrackingService : Service() {
             hasConfiguredHeadsets = ctx.hasSelectedHeadsetConfigured,
             isSelectedHeadsetConnected = ctx.isSelectedHeadsetConnected,
             connectedHeadsetName = ctx.connectedHeadsetName,
-            isNavKeepAliveActive = ctx.isNavKeepAliveActive
+            isNavKeepAliveActive = ctx.isNavigationActive
         )
         return ctx
     }
@@ -321,8 +303,8 @@ class PassiveTrackingService : Service() {
                         dao.getRideById(rId)?.let { ride ->
                             dao.updateRide(ride.copy(status = RideStatus.PAUSED, endTimeMs = now))
                         }
-                        val ctx = syncContextFieldsToRuntime(now, allowFgsQuery = false)
-                        syncSensorDutyCycle(now, ctx)
+                        syncContextFieldsToRuntime(now, allowFgsQuery = false)
+                        syncMediaDutyCycle()
                         tickSoundtrack(now, dao)
                         syncRuntimeFromDb(rId)
                         updateNotification()
@@ -340,8 +322,8 @@ class PassiveTrackingService : Service() {
                             dao.updateRide(ride.copy(status = RideStatus.RECORDING, endTimeMs = now))
                         }
                         lastMovementTimeMs = now
-                        val ctx = syncContextFieldsToRuntime(now, allowFgsQuery = false)
-                        syncSensorDutyCycle(now, ctx)
+                        syncContextFieldsToRuntime(now, allowFgsQuery = false)
+                        syncMediaDutyCycle()
                         tickSoundtrack(now, dao)
                         syncRuntimeFromDb(rId)
                         updateNotification()
@@ -353,9 +335,9 @@ class PassiveTrackingService : Service() {
                 serviceScope.launch {
                     val now = System.currentTimeMillis()
                     sealActiveRideIfNeeded()
-                    val ctx = syncContextFieldsToRuntime(now, allowFgsQuery = false)
+                    syncContextFieldsToRuntime(now, allowFgsQuery = false)
                     withContext(Dispatchers.Main) { refreshLocationRegistrationIfNeeded() }
-                    syncSensorDutyCycle(now, ctx)
+                    syncMediaDutyCycle()
                     updateNotification()
                 }
                 return START_STICKY
@@ -438,17 +420,11 @@ class PassiveTrackingService : Service() {
             isListenerRegistered = true
             DiagnosticLogManager.log(
                 "GNSS",
-                "Registered location listeners (passive=true, activeGpsBoost=$boost)"
+                "Registered location listeners (passive=true, activeGps=$boost)"
             )
         } catch (e: Exception) {
             DiagnosticLogManager.log("GNSS", "Location registration failed: ${e.javaClass.simpleName}")
         }
-    }
-
-    private fun syncSensorDutyCycle(nowMs: Long, ctx: RideContextSignals) {
-        val needImu = stateMachine.shouldSampleImuAt(nowMs, ctx)
-        sensorMonitor.setSamplingActive(needImu)
-        syncMediaDutyCycle()
     }
 
     private fun isMediaCapturePhaseActive(): Boolean {
@@ -526,9 +502,9 @@ class PassiveTrackingService : Service() {
                     rideId = unfinished.id,
                     latestSegmentInDb = dao.getLatestMusicSegmentForRide(unfinished.id)
                 )
-                val ctx = syncContextFieldsToRuntime(now, allowFgsQuery = false)
+                syncContextFieldsToRuntime(now, allowFgsQuery = false)
                 withContext(Dispatchers.Main) { refreshLocationRegistrationIfNeeded() }
-                syncSensorDutyCycle(now, ctx)
+                syncMediaDutyCycle()
                 tickSoundtrack(now, dao)
                 _runtimeState.value = _runtimeState.value.copy(
                     phase = stateMachine.phase,
@@ -556,9 +532,9 @@ class PassiveTrackingService : Service() {
             activeRideId = newId
             lastMovementTimeMs = now
             soundtrackSession.bindToActiveRide(newId, seeds, daoSoundtrackStore(dao))
-            val ctx = syncContextFieldsToRuntime(now, allowFgsQuery = false)
+            syncContextFieldsToRuntime(now, allowFgsQuery = false)
             withContext(Dispatchers.Main) { refreshLocationRegistrationIfNeeded() }
-            syncSensorDutyCycle(now, ctx)
+            syncMediaDutyCycle()
             tickSoundtrack(now, dao)
             syncRuntimeFromDb(newId)
             updateNotification()
@@ -595,12 +571,8 @@ class PassiveTrackingService : Service() {
     private fun handleIncomingLocation(location: Location) {
         val nowMs = if (location.time > 0L) location.time else System.currentTimeMillis()
         val app = application as? MotoTraceApp
-        val btExclusive = app?.mapConfigStore?.config?.value?.enableBluetoothAssist == true
-
-        // Only feed passive pulse detector when neither Bluetooth exclusive mode nor self-GPS boost is active
-        if (!btExclusive && !registeredWithBoost) {
-            app?.navKeepAliveDetector?.onPassiveLocationReceived(location.provider, nowMs)
-        }
+        val cfg = app?.mapConfigStore?.config?.value
+        val btExclusive = cfg?.enableBluetoothAssist == true
 
         val raw = RawFix(
             timestampMs = nowMs,
@@ -613,19 +585,21 @@ class PassiveTrackingService : Service() {
         )
 
         val effectiveSpeedMps = stateMachine.computeEffectiveSpeedMps(raw)
-        sensorMonitor.updateCurrentSpeed(effectiveSpeedMps)
-        val verdict = sensorMonitor.currentVerdict(nowMs)
 
         serviceScope.launch {
             soundtrackSession.updateLocationAnchor(raw)
-            val allowFgs = !btExclusive && stateMachine.phase == RideStateMachine.Phase.CANDIDATE
+            val allowFgs = !btExclusive &&
+                cfg?.enableNavKeepAliveAssist == true && (
+                    stateMachine.phase == RideStateMachine.Phase.CANDIDATE ||
+                        effectiveSpeedMps >= stateMachine.config.startSpeedThresholdMps
+                )
             val ctxSignals = syncContextFieldsToRuntime(nowMs, allowFgsQuery = allowFgs)
             val dao = AppDatabase.get(this@PassiveTrackingService).dao()
-            val action = stateMachine.onLocationFix(raw, verdict, ctxSignals)
-            syncSensorDutyCycle(nowMs, ctxSignals)
+            val action = stateMachine.onLocationFix(raw, ctxSignals)
+            syncMediaDutyCycle()
             val fixDesc = String.format(
                 Locale.US,
-                "prov=%s acc=%.1fm rawSpd=%.1fm/s effSpd=%.1fm/s hwSpd=%b btExcl=%b btConn=%b nav=%b imu=%s(%.2f,n=%d)",
+                "prov=%s acc=%.1fm rawSpd=%.1fm/s effSpd=%.1fm/s hwSpd=%b btExcl=%b btConn=%b nav=%b",
                 location.provider ?: "?",
                 raw.accuracyM,
                 raw.speedMps,
@@ -633,17 +607,14 @@ class PassiveTrackingService : Service() {
                 raw.hasHardwareSpeed,
                 ctxSignals.isBluetoothExclusiveMode,
                 ctxSignals.isSelectedHeadsetConnected,
-                ctxSignals.isNavKeepAliveActive,
-                verdict.transport,
-                verdict.motoConfidence,
-                verdict.evaluatedWindows
+                ctxSignals.isNavigationActive
             )
 
             when (action) {
                 is StateMachineAction.Ignore -> {
                     val reason = when {
-                        ctxSignals.isBluetoothExclusiveMode && !ctxSignals.isSelectedHeadsetConnected ->
-                            "btExclusiveGated"
+                        !stateMachine.isAutoTriggerAllowed(ctxSignals) && activeRideId == null ->
+                            "triggerGateClosed"
                         raw.accuracyM > stateMachine.config.maxAccuracyMeters ->
                             "poorAccuracy"
                         else ->
@@ -664,44 +635,16 @@ class PassiveTrackingService : Service() {
                     )
                 }
 
-                is StateMachineAction.RejectedNonMoto -> {
-                    DiagnosticLogManager.log(
-                        "RIDE",
-                        "RejectedNonMoto(${action.detected}, ${String.format(Locale.US, "%.1f", action.speedKmh)}km/h) $fixDesc",
-                        nowMs
-                    )
-                    // Preserve rolling car/passenger IMU windows across cooldowns so ride-hailing
-                    // trips never get a wiped clean slate every few minutes!
-                    if (action.detected == DetectedTransport.HIGH_SPEED_RAIL) {
-                        sensorMonitor.clearHistory()
-                    }
-                    soundtrackSession.reset()
-                    _runtimeState.value = _runtimeState.value.copy(
-                        phase = stateMachine.phase,
-                        candidateMeters = 0.0,
-                        motoConfidence = 0f,
-                        lastRejectedTransport = action.detected,
-                        lastRejectedAtMs = nowMs,
-                        lastSpeedKmh = action.speedKmh,
-                        lastFixLat = raw.lat,
-                        lastFixLon = raw.lon,
-                        lastFixTimeMs = raw.timestampMs,
-                        currentPlayingSong = null
-                    )
-                    updateNotification()
-                }
-
                 is StateMachineAction.BufferingCandidate -> {
                     DiagnosticLogManager.log(
                         "RIDE",
                         String.format(
                             Locale.US,
-                            "Candidate pts=%d dist=%.0fm hits=%d/%d fusedConf=%.2f | %s",
+                            "Candidate pts=%d dist=%.0fm hits=%d/%d | %s",
                             action.bufferedCount,
                             action.displacementMeters,
-                            action.motoSpeedHits,
-                            action.requiredMotoHits,
-                            action.motoConfidence,
+                            action.speedHits,
+                            action.requiredHits,
                             fixDesc
                         ),
                         nowMs
@@ -711,7 +654,6 @@ class PassiveTrackingService : Service() {
                     _runtimeState.value = _runtimeState.value.copy(
                         phase = stateMachine.phase,
                         candidateMeters = action.displacementMeters,
-                        motoConfidence = action.motoConfidence,
                         lastSpeedKmh = effectiveSpeedMps * 3.6f,
                         lastFixLat = raw.lat,
                         lastFixLon = raw.lon,
@@ -732,7 +674,7 @@ class PassiveTrackingService : Service() {
                     lastMovementTimeMs = action.initialPoints.last().timestampMs
                     soundtrackSession.bindToActiveRide(newId, action.initialPoints, daoSoundtrackStore(dao))
                     withContext(Dispatchers.Main) { refreshLocationRegistrationIfNeeded() }
-                    syncSensorDutyCycle(nowMs, ctxSignals)
+                    syncMediaDutyCycle()
                     tickSoundtrack(nowMs, dao)
                     syncRuntimeFromDb(newId)
                     updateNotification()
@@ -784,39 +726,7 @@ class PassiveTrackingService : Service() {
                     DiagnosticLogManager.log("RIDE", "AUTO_FINISH rideId=$activeRideId | $fixDesc", nowMs)
                     sealActiveRideIfNeeded()
                     withContext(Dispatchers.Main) { refreshLocationRegistrationIfNeeded() }
-                    syncSensorDutyCycle(nowMs, ctxSignals)
-                    updateNotification()
-                }
-
-                is StateMachineAction.AbortFalsePositiveRide -> {
-                    DiagnosticLogManager.log(
-                        "RIDE",
-                        "ABORT_FALSE_POSITIVE(${action.detected}) rideId=$activeRideId | $fixDesc",
-                        nowMs
-                    )
-                    val rId = activeRideId
-                    activeRideId = null
-                    if (action.detected == DetectedTransport.HIGH_SPEED_RAIL) {
-                        sensorMonitor.clearHistory()
-                    }
-                    soundtrackSession.reset()
-                    if (rId != null) {
-                        dao.deleteRide(rId)
-                    }
-                    withContext(Dispatchers.Main) { refreshLocationRegistrationIfNeeded() }
-                    _runtimeState.value = _runtimeState.value.copy(
-                        phase = RideStateMachine.Phase.IDLE,
-                        activeRideId = null,
-                        activeRideStartMs = null,
-                        liveDistanceMeters = 0.0,
-                        liveMaxAltM = 0.0,
-                        candidateMeters = 0.0,
-                        motoConfidence = 0f,
-                        lastRejectedTransport = action.detected,
-                        lastRejectedAtMs = nowMs,
-                        currentPlayingSong = null
-                    )
-                    syncSensorDutyCycle(nowMs, ctxSignals)
+                    syncMediaDutyCycle()
                     updateNotification()
                 }
             }
@@ -916,7 +826,6 @@ class PassiveTrackingService : Service() {
             MediaStorePhotoScanner.scanAndSyncRidePhotos(this, dao, rId)
         }
         activeRideId = null
-        sensorMonitor.clearHistory()
         stateMachine.resetToIdle()
         syncMediaDutyCycle()
         _runtimeState.value = _runtimeState.value.copy(
@@ -926,7 +835,6 @@ class PassiveTrackingService : Service() {
             liveDistanceMeters = 0.0,
             liveMaxAltM = 0.0,
             candidateMeters = 0.0,
-            motoConfidence = 0f,
             currentPlayingSong = null
         )
     }
@@ -962,17 +870,15 @@ class PassiveTrackingService : Service() {
                 ) {
                     stateMachine.resetToIdle()
                     soundtrackSession.reset()
-                    sensorMonitor.setSamplingActive(false)
                     syncMediaDutyCycle()
                     _runtimeState.value = _runtimeState.value.copy(
                         phase = RideStateMachine.Phase.IDLE,
                         candidateMeters = 0.0,
-                        motoConfidence = 0f,
                         currentPlayingSong = null
                     )
                     updateNotification()
                 } else {
-                    syncSensorDutyCycle(now, ctx)
+                    syncMediaDutyCycle()
                 }
 
                 val rId = activeRideId
@@ -983,7 +889,7 @@ class PassiveTrackingService : Service() {
                     if (idleMs >= finishTimeout) {
                         sealActiveRideIfNeeded()
                         withContext(Dispatchers.Main) { refreshLocationRegistrationIfNeeded() }
-                        syncSensorDutyCycle(now, ctx)
+                        syncMediaDutyCycle()
                         updateNotification()
                     } else {
                         val dao = AppDatabase.get(this@PassiveTrackingService).dao()
@@ -997,8 +903,6 @@ class PassiveTrackingService : Service() {
     private fun stopSelfCleanly() {
         watchdogJob?.cancel()
         mediaTickJob?.cancel()
-        sensorMonitor.setSamplingActive(false)
-        sensorMonitor.clearHistory()
         (application as? MotoTraceApp)?.mediaPlaybackMonitor?.setMonitoringActive(false)
         if (isListenerRegistered) {
             runCatching { locationManager?.removeUpdates(passiveListener) }
@@ -1041,7 +945,6 @@ class PassiveTrackingService : Service() {
     }
 
     override fun onDestroy() {
-        sensorMonitor.setSamplingActive(false)
         (application as? MotoTraceApp)?.mediaPlaybackMonitor?.setMonitoringActive(false)
         if (isListenerRegistered) {
             runCatching { locationManager?.removeUpdates(passiveListener) }

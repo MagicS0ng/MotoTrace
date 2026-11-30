@@ -66,7 +66,7 @@
     <string name="notif_idle_bt_exclusive_title">MotoTrace 待机 · 仅蓝牙耳机触发</string>
     <string name="notif_idle_bt_exclusive_text">其他被动检测已关闭，连接选定蓝牙耳机出发才记录</string>
     <string name="notif_idle_title">MotoTrace 待机监听中</string>
-    <string name="notif_idle_text">识别到真实摩托骑行后自动记录 · 点击可手动开始</string>
+    <string name="notif_idle_text">开启地图导航出发后自动记录 · 点击可手动开始</string>
 
     <string name="notif_action_pause">暂停记录</string>
     <string name="notif_action_resume">继续记录</string>
@@ -96,8 +96,6 @@
     <string name="hud_candidate_sub">已移动 %1$d 米，确认出发后将自动补齐起点</string>
     <string name="hud_stopped_title">自动记录已暂停</string>
     <string name="hud_stopped_sub">开启后骑车出发自动记录轨迹，日常待机几乎不耗电</string>
-    <string name="hud_rejected_rail">已自动忽略高铁出行</string>
-    <string name="hud_rejected_car">已自动忽略乘车出行</string>
     <string name="hud_standby_bt_ready_title">待机就绪 · 耳机已连</string>
     <string name="hud_standby_bt_ready_sub">已连接「%1$s」，持续骑行移动后才会开始记录</string>
     <string name="hud_standby_bt_default_name">蓝牙耳机</string>
@@ -105,7 +103,7 @@
     <string name="hud_standby_bt_waiting_sub">已关闭其他被动检测防误触，连接选定耳机出发才记录</string>
     <string name="hud_standby_bt_unset_sub">请先在设置中勾选蓝牙耳机，连接该耳机出发才自动记录</string>
     <string name="hud_standby_passive_title">待机监听中</string>
-    <string name="hud_standby_passive_sub">识别到真实摩托骑行后自动记录 · 也可随时手动开始</string>
+    <string name="hud_standby_passive_sub">开启地图导航出发后自动记录 · 也可随时手动开始</string>
     <string name="hud_action_grant_perm">立即授权</string>
     <string name="hud_action_grant_photo_perm">补全相册权限</string>
     <string name="hud_action_pause_standby">暂停自动记录</string>
@@ -176,7 +174,7 @@
 
     <string name="settings_bt_exclusive_title">蓝牙耳机专属识别</string>
     <string name="settings_bt_exclusive_sub_on">已关闭其他被动检测；仅连接选定耳机并持续骑行才记录，杜绝打车误触</string>
-    <string name="settings_bt_exclusive_sub_off">关闭后放行传感器与导航被动检测，未连蓝牙也可自动识别骑行</string>
+    <string name="settings_bt_exclusive_sub_off">关闭后可跟随地图导航触发记录，也可随时手动开始</string>
     <string name="settings_bt_select_empty_hint">请勾选您的头盔/骑行蓝牙耳机，未勾选前不会自动触发记录</string>
     <string name="settings_bt_perm_hint">授权后可勾选已配对的头盔蓝牙耳机</string>
     <string name="settings_bt_read_devices">读取设备</string>
@@ -192,13 +190,10 @@
     <string name="cd_expand_bt_list">展开设备列表</string>
     <string name="settings_bt_show_other">显示其他非耳机设备（%1$d 台）</string>
 
-    <string name="settings_nav_assist_title">跟随导航软件省电定位</string>
-    <string name="settings_nav_assist_sub">开启地图导航时自动共享定位，零额外耗电</string>
+    <string name="settings_nav_assist_title">开启地图导航时自动记录</string>
+    <string name="settings_nav_assist_sub">检测到地图导航播报并持续骑行后自动开录，复用导航定位零额外耗电</string>
     <string name="settings_nav_usage_hint">若导航习惯全程静音，可授权增强后台识别</string>
     <string name="settings_action_authorize">去授权</string>
-
-    <string name="settings_standalone_gps_title">未开导航时也记录轨迹</string>
-    <string name="settings_standalone_gps_sub">日常熟路骑行自动唤醒定位，会略微增加耗电</string>
 
     <string name="settings_music_memory_title">记录骑行途中听的歌</string>
     <string name="settings_music_memory_sub_fmt">自动记下播放满 %1$d 秒的曲目，回顾轨迹与照片时还原当时旋律</string>
@@ -224,7 +219,7 @@
     <string name="settings_map_cache_clean">很干净</string>
 
     <string name="settings_diag_log_title_fmt">诊断验证日志 · %1$s</string>
-    <string name="settings_diag_log_sub">记录蓝牙门控、传感器判别与实况通知状态，验证后可一键导出排查</string>
+    <string name="settings_diag_log_sub">记录蓝牙与导航门控及实况通知状态，验证后可一键导出排查</string>
     <string name="settings_diag_action_export">导出日志</string>
     <string name="settings_diag_action_exporting">导出中…</string>
     <string name="settings_diag_action_clear">清空</string>

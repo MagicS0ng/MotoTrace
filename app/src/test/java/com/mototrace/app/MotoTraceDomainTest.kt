@@ -8,11 +8,8 @@ import com.mototrace.app.compat.LiveNotificationHelper
 import com.mototrace.app.data.db.RideMusicSegmentEntity
 import com.mototrace.app.data.db.RidePhotoEntity
 import com.mototrace.app.data.db.TrackPointEntity
-import com.mototrace.app.domain.DetectedTransport
 import com.mototrace.app.domain.ElevationProfileInterpolator
 import com.mototrace.app.domain.MediaPresenceState
-import com.mototrace.app.domain.MotoDynamicsEvaluator
-import com.mototrace.app.domain.MotoWindowSample
 import com.mototrace.app.domain.NowPlayingTrack
 import com.mototrace.app.domain.PhotoGeoMatcher
 import com.mototrace.app.domain.RawFix
@@ -38,9 +35,13 @@ import java.util.UUID
 class MotoTraceDomainTest {
 
     @Test
-    fun `commuter bicycle riding 3km at 18 to 22 kmh is NOT mistaken for motorcycle`() {
+    fun `commuter bicycle riding 3km at 18 to 22 kmh is NOT mistaken for motorcycle even with navigation active`() {
         val sm = RideStateMachine()
         val baseTs = 1_700_000_000_000L
+        val navCtx = RideContextSignals(
+            isBluetoothExclusiveMode = false,
+            isNavigationActive = true
+        )
 
         for (i in 0 until 40) {
             val speed = if (i == 12) 8.0f else 5.5f
@@ -52,7 +53,8 @@ class MotoTraceDomainTest {
                     altitudeM = 50.0,
                     speedMps = speed,
                     accuracyM = 6f
-                )
+                ),
+                contextSignals = navCtx
             )
             assertFalse(action is StateMachineAction.StartRideWithBackfill)
         }
@@ -60,128 +62,80 @@ class MotoTraceDomainTest {
     }
 
     @Test
-    fun `car driving at 50 to 80 kmh with flat turns and damped cabin is rejected`() {
-        val sm = RideStateMachine()
+    fun `navigation trigger gate blocks unassisted background fixes and starts with origin backfill when map navigation is active`() {
         val baseTs = 1_700_000_000_000L
 
-        // Simulate 8 windows (16s) inside a car: low >6Hz vibration (0.22 m/s^2) + 2 flat 90-deg turns (yaw 0.22 rad/s, tilt 0.02 rad/s)
-        val carWindows = (0 until 8).map { idx ->
-            val turning = idx == 2 || idx == 5
-            MotoWindowSample(
-                timestampMs = baseTs + idx * 2_000L,
-                speedMps = 16.5f, // ~60 km/h
-                hfVibRms = 0.22f,
-                yawMeanRad = if (turning) 0.22f else 0.02f,
-                tiltRmsRad = 0.022f,
-                gravityDriftDeg = 1.5f,
-                screenInteractive = false,
-                hasGyro = true
-            )
-        }
-        val carVerdict = MotoDynamicsEvaluator.evaluate(carWindows, hasSensorHardware = true)
-        assertEquals(DetectedTransport.CAR_OR_BUS, carVerdict.transport)
-
-        // Feed GNSS fixes at 60 km/h across 1 km with car IMU verdict -> must reject, never start!
-        var rejectedAsCar = false
+        // 1. Exclusive Bluetooth OFF, but map navigation is NOT running -> background location fixes never trigger
+        val smNoGate = RideStateMachine()
+        val unassistedCtx = RideContextSignals(
+            isBluetoothExclusiveMode = false,
+            isNavigationActive = false
+        )
         for (i in 0 until 8) {
-            val action = sm.onLocationFix(
-                RawFix(baseTs + i * 10_000L, 30.0000 + i * 0.0015, 120.0000, 40.0, 16.5f, 6f),
-                sensorVerdict = carVerdict
+            val action = smNoGate.onLocationFix(
+                RawFix(baseTs + i * 12_000L, 30.0000 + i * 0.0016, 120.0000, 60.0, 14.0f, 6f),
+                contextSignals = unassistedCtx
             )
-            assertFalse(action is StateMachineAction.StartRideWithBackfill)
-            if (action is StateMachineAction.RejectedNonMoto && action.detected == DetectedTransport.CAR_OR_BUS) {
-                rejectedAsCar = true
-            }
+            assertEquals(StateMachineAction.Ignore, action)
+            assertEquals(RideStateMachine.Phase.IDLE, smNoGate.phase)
         }
-        assertTrue("Expected car commute to be actively rejected", rejectedAsCar)
-    }
 
-    @Test
-    fun `passenger scrolling phone in taxi or bus is rejected`() {
-        val baseTs = 1_700_000_000_000L
-        val passengerWindows = (0 until 7).map { idx ->
-            MotoWindowSample(
-                timestampMs = baseTs + idx * 2_000L,
-                speedMps = 14.0f, // ~50 km/h
-                hfVibRms = 0.25f, // soft seat + human hand absorbs >6Hz vibration
-                yawMeanRad = 0.05f,
-                tiltRmsRad = 0.35f, // wrist tilting phone
-                gravityDriftDeg = 22.0f, // phone orientation shifting in hand
-                screenInteractive = true,
-                hasGyro = true
-            )
-        }
-        val verdict = MotoDynamicsEvaluator.evaluate(passengerWindows, hasSensorHardware = true)
-        assertEquals(DetectedTransport.HANDHELD_PASSENGER, verdict.transport)
-    }
-
-    @Test
-    fun `high speed rail is blocked on cruise AND retroactively aborted if started during station departure`() {
-        val sm = RideStateMachine()
-        val baseTs = 1_700_000_000_000L
-
-        // Case A: Direct high-speed rail fix (230 km/h = 63.9 m/s) -> immediate rejection
-        val hsrDirect = sm.onLocationFix(
-            RawFix(baseTs, 31.0000, 121.0000, 15.0, 63.9f, 12f)
+        // 2. Exclusive Bluetooth OFF + map navigation active -> confirms after >= 420m & >= 30s and backfills true origin
+        val smNav = RideStateMachine()
+        val navActiveCtx = RideContextSignals(
+            isBluetoothExclusiveMode = false,
+            isNavigationActive = true
         )
-        assertTrue(hsrDirect is StateMachineAction.RejectedNonMoto)
-        assertEquals(DetectedTransport.HIGH_SPEED_RAIL, (hsrDirect as StateMachineAction.RejectedNonMoto).detected)
-
-        // Case B: Suppose an auto-started session somehow entered RECORDING near station (e.g. 60 -> 110 km/h),
-        // and then the train accelerates past 145 km/h (45 m/s = 162 km/h) -> must emit AbortFalsePositiveRide!
-        val smStation = RideStateMachine()
-        smStation.onLocationFix(RawFix(baseTs, 31.0000, 121.0000, 15.0, 15f, 8f))
-        smStation.onLocationFix(RawFix(baseTs + 15_000L, 31.0020, 121.0000, 15.0, 22f, 8f))
-        smStation.onLocationFix(RawFix(baseTs + 30_000L, 31.0045, 121.0000, 15.0, 28f, 8f))
-        val started = smStation.onLocationFix(RawFix(baseTs + 45_000L, 31.0075, 121.0000, 15.0, 32f, 8f))
-        assertTrue(started is StateMachineAction.StartRideWithBackfill)
-
-        // Train accelerates to 172 km/h (47.8 m/s) -> immediately retroactively aborts false ride!
-        val abortAction = smStation.onLocationFix(
-            RawFix(baseTs + 65_000L, 31.0150, 121.0000, 15.0, 47.8f, 10f)
+        smNav.onLocationFix(RawFix(baseTs, 30.0000, 120.0000, 100.0, 5.0f, 6f), contextSignals = navActiveCtx)
+        smNav.onLocationFix(RawFix(baseTs + 15_000L, 30.0015, 120.0000, 102.0, 12.5f, 6f), contextSignals = navActiveCtx)
+        smNav.onLocationFix(RawFix(baseTs + 30_000L, 30.0030, 120.0000, 105.0, 12.5f, 6f), contextSignals = navActiveCtx)
+        val trigger = smNav.onLocationFix(
+            RawFix(baseTs + 45_000L, 30.0046, 120.0000, 108.0, 12.5f, 6f), // > 500m net displacement
+            contextSignals = navActiveCtx
         )
-        assertTrue(abortAction is StateMachineAction.AbortFalsePositiveRide)
-        assertEquals(
-            DetectedTransport.HIGH_SPEED_RAIL,
-            (abortAction as StateMachineAction.AbortFalsePositiveRide).detected
-        )
-        assertEquals(RideStateMachine.Phase.IDLE, smStation.phase)
-    }
-
-    @Test
-    fun `real motorcycle with banked lean turns and road vibration auto-starts and backfills origin`() {
-        val sm = RideStateMachine()
-        val baseTs = 1_700_000_000_000L
-
-        // Simulate 6 windows (12s) of real motorcycle dynamics: fork/engine >6Hz vibration (0.95 m/s^2)
-        // + 2 coordinated banked turns (yaw 0.16 rad/s coupled with lean roll 0.14 rad/s)
-        val motoWindows = (0 until 6).map { idx ->
-            val cornering = idx == 1 || idx == 4
-            MotoWindowSample(
-                timestampMs = baseTs + idx * 2_000L,
-                speedMps = 12.5f, // ~45 km/h
-                hfVibRms = 0.95f,
-                yawMeanRad = if (cornering) 0.16f else 0.03f,
-                tiltRmsRad = if (cornering) 0.14f else 0.07f,
-                gravityDriftDeg = 3.0f,
-                screenInteractive = true, // mounted on handlebar with navigation screen on!
-                hasGyro = true
-            )
-        }
-        val motoVerdict = MotoDynamicsEvaluator.evaluate(motoWindows, hasSensorHardware = true)
-        assertEquals(DetectedTransport.MOTORCYCLE, motoVerdict.transport)
-        assertTrue(motoVerdict.motoConfidence >= 0.62f)
-
-        // Leave residential gate slowly at 5.0 m/s (~18 km/h), then ride > 550m at 12.5 m/s (~45 km/h)
-        sm.onLocationFix(RawFix(baseTs, 30.0000, 120.0000, 100.0, 5.0f, 6f), motoVerdict)
-        sm.onLocationFix(RawFix(baseTs + 15_000L, 30.0018, 120.0000, 102.0, 12.5f, 6f), motoVerdict)
-        sm.onLocationFix(RawFix(baseTs + 30_000L, 30.0036, 120.0000, 105.0, 12.5f, 6f), motoVerdict)
-        val trigger = sm.onLocationFix(RawFix(baseTs + 45_000L, 30.0056, 120.0000, 108.0, 12.5f, 6f), motoVerdict)
 
         assertTrue(trigger is StateMachineAction.StartRideWithBackfill)
         val backfilled = (trigger as StateMachineAction.StartRideWithBackfill).initialPoints
         assertEquals(4, backfilled.size)
         assertEquals(30.0000, backfilled.first().lat, 1e-6)
+        assertEquals(RideStateMachine.Phase.RECORDING, smNav.phase)
+    }
+
+    @Test
+    fun `high speed rail speed is blocked before start while confirmed rides never self-delete on highway overtakes`() {
+        val sm = RideStateMachine()
+        val baseTs = 1_700_000_000_000L
+        val btConnected = RideContextSignals(
+            isBluetoothExclusiveMode = true,
+            hasSelectedHeadsetConfigured = true,
+            isSelectedHeadsetConnected = true,
+            connectedHeadsetName = "Galaxy Buds3 Pro"
+        )
+
+        // 1. Connecting earbuds aboard cruising high-speed rail (198 km/h = 55 m/s) stays IDLE
+        val hsrDirect = sm.onLocationFix(
+            RawFix(baseTs, 31.0000, 121.0000, 15.0, 55.0f, 10f),
+            contextSignals = btConnected
+        )
+        assertEquals(StateMachineAction.Ignore, hsrDirect)
+        assertEquals(RideStateMachine.Phase.IDLE, sm.phase)
+
+        // 2. Once a genuine ride is confirmed in RECORDING, a fast highway overtake (42 m/s ~ 151 km/h) appends normally and NEVER deletes the ride
+        sm.onLocationFix(RawFix(baseTs + 10_000L, 30.0000, 120.0000, 50.0, 8.0f, 6f), contextSignals = btConnected)
+        sm.onLocationFix(RawFix(baseTs + 22_000L, 30.0008, 120.0000, 50.0, 12.0f, 6f), contextSignals = btConnected)
+        sm.onLocationFix(RawFix(baseTs + 34_000L, 30.0016, 120.0000, 50.0, 14.0f, 6f), contextSignals = btConnected)
+        val started = sm.onLocationFix(
+            RawFix(baseTs + 46_000L, 30.0025, 120.0000, 50.0, 16.0f, 6f),
+            contextSignals = btConnected
+        )
+        assertTrue(started is StateMachineAction.StartRideWithBackfill)
+        assertEquals(RideStateMachine.Phase.RECORDING, sm.phase)
+
+        val fastFix = sm.onLocationFix(
+            RawFix(baseTs + 60_000L, 30.0070, 120.0000, 50.0, 42.0f, 8f),
+            contextSignals = btConnected
+        )
+        assertTrue(fastFix is StateMachineAction.AppendPoint)
         assertEquals(RideStateMachine.Phase.RECORDING, sm.phase)
     }
 
@@ -396,33 +350,17 @@ class MotoTraceDomainTest {
     fun `exclusive bluetooth mode blocks all passive detections when headset is not connected`() {
         val sm = RideStateMachine()
         val baseTs = 1_700_000_000_000L
-        val motoWindows = (0 until 6).map { idx ->
-            MotoWindowSample(
-                timestampMs = baseTs + idx * 2_000L,
-                speedMps = 13.5f,
-                hfVibRms = 1.05f,
-                yawMeanRad = if (idx % 2 == 1) 0.16f else 0.03f,
-                tiltRmsRad = if (idx % 2 == 1) 0.14f else 0.07f,
-                gravityDriftDeg = 3.0f,
-                screenInteractive = false,
-                hasGyro = true
-            )
-        }
-        val motoVerdict = MotoDynamicsEvaluator.evaluate(motoWindows, hasSensorHardware = true)
-        assertEquals(DetectedTransport.MOTORCYCLE, motoVerdict.transport)
 
         val btExclusiveDisconnected = RideContextSignals(
             isBluetoothExclusiveMode = true,
             hasSelectedHeadsetConfigured = true,
             isSelectedHeadsetConnected = false,
-            isNavKeepAliveActive = true,
-            isConfirmedMapAppRunning = true
+            isNavigationActive = true
         )
 
         for (i in 0 until 8) {
             val action = sm.onLocationFix(
                 RawFix(baseTs + i * 12_000L, 30.0000 + i * 0.0016, 120.0000, 60.0, 13.5f, 5f),
-                sensorVerdict = motoVerdict,
                 contextSignals = btExclusiveDisconnected
             )
             assertEquals(StateMachineAction.Ignore, action)
@@ -468,114 +406,6 @@ class MotoTraceDomainTest {
         )
         assertTrue(a4 is StateMachineAction.BufferingCandidate)
         assertEquals(RideStateMachine.Phase.CANDIDATE, sm.phase)
-    }
-
-    @Test
-    fun `passive mode rejects ride-hailing Didi car on rough asphalt passenger tapping and ambiguous map sessions`() {
-        val baseTs = 1_700_000_000_000L
-        val passiveNavContext = RideContextSignals(
-            isBluetoothExclusiveMode = false,
-            isNavKeepAliveActive = true,
-            isConfirmedMapAppRunning = true
-        )
-
-        // Case A: Ride-hailing car on coarse asphalt (hfVibRms = 0.56 m/s^2) making centripetal flat turns
-        // where lateral v*omega swings apparent specific force (8.5 deg) while gyro vertical stays flat (1.2 deg)
-        val didiRoughRoadWindows = (0 until 8).map { idx ->
-            val turning = idx == 2 || idx == 6
-            MotoWindowSample(
-                timestampMs = baseTs + idx * 2_000L,
-                speedMps = 15.0f,
-                hfVibRms = 0.56f,
-                yawMeanRad = if (turning) 0.15f else 0.02f,
-                tiltRmsRad = 0.036f,
-                gravityDriftDeg = if (turning) 8.5f else 1.8f,
-                screenInteractive = false,
-                hasGyro = true,
-                hfCrestFactor = 2.1f,
-                gyroVerticalShiftDeg = if (turning) 1.2f else 0.6f,
-                lateralForceToGyroDeg = if (turning) 7.8f else 1.0f
-            )
-        }
-        val didiVerdict = MotoDynamicsEvaluator.evaluate(didiRoughRoadWindows, hasSensorHardware = true)
-        assertEquals(DetectedTransport.CAR_OR_BUS, didiVerdict.transport)
-
-        val smCar = RideStateMachine()
-        for (i in 0 until 8) {
-            val action = smCar.onLocationFix(
-                RawFix(baseTs + i * 10_000L, 30.0000 + i * 0.0014, 120.0000, 40.0, 15.0f, 6f),
-                sensorVerdict = didiVerdict,
-                contextSignals = passiveNavContext
-            )
-            assertFalse(action is StateMachineAction.StartRideWithBackfill)
-        }
-
-        // Case B: Back-seat ride-hailing passenger scrolling/tapping screen (high crest factor >= 3.35)
-        val passengerTapWindows = (0 until 7).map { idx ->
-            MotoWindowSample(
-                timestampMs = baseTs + idx * 2_000L,
-                speedMps = 13.5f,
-                hfVibRms = 0.62f,
-                yawMeanRad = 0.03f,
-                tiltRmsRad = 0.13f,
-                gravityDriftDeg = 7.2f,
-                screenInteractive = true,
-                hasGyro = true,
-                hfCrestFactor = 4.1f
-            )
-        }
-        val tapVerdict = MotoDynamicsEvaluator.evaluate(passengerTapWindows, hasSensorHardware = true)
-        assertEquals(DetectedTransport.HANDHELD_PASSENGER, tapVerdict.transport)
-
-        // Case C: Ambiguous UNKNOWN IMU windows while checking a map app inside a car -> blocked!
-        val unknownVerdict = MotoDynamicsEvaluator.evaluate(didiRoughRoadWindows.take(2), hasSensorHardware = true)
-        assertEquals(DetectedTransport.UNKNOWN, unknownVerdict.transport)
-        val smUnknown = RideStateMachine()
-        for (i in 0 until 8) {
-            val action = smUnknown.onLocationFix(
-                RawFix(baseTs + i * 12_000L, 30.0000 + i * 0.0015, 120.0000, 40.0, 14.0f, 6f),
-                sensorVerdict = unknownVerdict,
-                contextSignals = passiveNavContext
-            )
-            assertFalse(action is StateMachineAction.StartRideWithBackfill)
-        }
-        assertNotEquals(RideStateMachine.Phase.RECORDING, smUnknown.phase)
-    }
-
-    @Test
-    fun `high speed rail is still blocked even when user wears selected bluetooth earbuds`() {
-        val sm = RideStateMachine()
-        val btConnected = RideContextSignals(
-            isSelectedHeadsetConnected = true,
-            connectedHeadsetName = "Galaxy Buds3 Pro"
-        )
-        val action = sm.onLocationFix(
-            RawFix(1_700_000_000_000L, 31.0, 121.0, 15.0, 55.0f, 10f), // 198 km/h
-            contextSignals = btConnected
-        )
-        assertTrue(action is StateMachineAction.RejectedNonMoto)
-        assertEquals(DetectedTransport.HIGH_SPEED_RAIL, (action as StateMachineAction.RejectedNonMoto).detected)
-    }
-
-    @Test
-    fun `SHL bicycle pedaling cadence signature is actively rejected as LOW_SPEED`() {
-        val baseTs = 1_700_000_000_000L
-        val bikeWindows = (0 until 6).map { idx ->
-            MotoWindowSample(
-                timestampMs = baseTs + idx * 2_000L,
-                speedMps = 6.2f,          // ~22.3 km/h fast cycling
-                hfVibRms = 0.34f,         // weak >6.4Hz engine harmonics
-                cadenceBandRms = 1.55f,   // strong ~1.2Hz rhythmic leg pedaling bounce
-                yawMeanRad = 0.04f,
-                tiltRmsRad = 0.09f,
-                gravityDriftDeg = 3.0f,
-                screenInteractive = false,
-                hasGyro = true
-            )
-        }
-        val verdict = MotoDynamicsEvaluator.evaluate(bikeWindows, hasSensorHardware = true)
-        assertEquals(DetectedTransport.LOW_SPEED, verdict.transport)
-        assertTrue(verdict.motoConfidence <= 0.12f)
     }
 
     @Test

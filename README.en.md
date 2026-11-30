@@ -6,7 +6,7 @@
 
 MotoTrace is an Android app for motorcycle trips. It connects your route, photos taken along the way, and information about the songs playing at the time on a map—so that, long after a ride, those records can bring back its scenery and music.
 
-The app supports manual recording, experimental automatic ride detection, browsing past trips, and GPX export. Photos come from the system gallery, and song information comes from accessible media sessions; these features require the relevant permissions. Maps are rendered with MapLibre.
+The app supports manual recording, automatic recording linked to helmet Bluetooth or navigation, browsing past trips, and GPX export. Photos come from the system gallery, and song information comes from accessible media sessions; these features require the relevant permissions. Maps are rendered with MapLibre.
 
 ## App preview
 

@@ -437,7 +437,7 @@ fun SettingsSheet(
                     }
                 }
 
-                // Passive-only detection rows: hidden when exclusive Bluetooth mode is active
+                // Navigation-assisted trigger row: hidden when exclusive Bluetooth mode is active
                 AnimatedVisibility(
                     visible = !btAssist,
                     enter = fadeIn(tween(180)) + expandVertically(tween(220)),
@@ -465,17 +465,6 @@ fun SettingsSheet(
                                 onAction = { NavigationKeepAliveDetector.openUsageAccessSettings(context) }
                             )
                         }
-
-                        HorizontalDivider(color = palette.divider)
-
-                        SettingsToggleRow(
-                            title = stringResource(R.string.settings_standalone_gps_title),
-                            subtitle = stringResource(R.string.settings_standalone_gps_sub),
-                            checked = currentConfig.activeGpsBoost,
-                            onCheckedChange = { enabled ->
-                                updateConfig { copy(activeGpsBoost = enabled) }
-                            }
-                        )
                     }
                 }
 

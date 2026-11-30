@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.location.LocationManager
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
@@ -23,35 +22,27 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class NavKeepAliveSnapshot(
     val hasRecentNavVoiceAudio: Boolean = false,
-    val hasHighFreqGnssPulse: Boolean = false,
     val activeMapForegroundServicePkg: String? = null
 ) {
-    val isNavigationLikelyActive: Boolean
-        get() = hasRecentNavVoiceAudio || activeMapForegroundServicePkg != null || hasHighFreqGnssPulse
-
-    val isConfirmedMapAppRunning: Boolean
+    val isNavigationActive: Boolean
         get() = hasRecentNavVoiceAudio || activeMapForegroundServicePkg != null
 }
 
 /**
- * Notification-free, app-agnostic Map Runtime & Keep-Alive Detector:
- * Works EVEN IF the user disables notification permissions for their navigation app,
- * with ZERO hardcoded third-party map package names:
+ * Notification-free, app-agnostic Map Navigation Detector:
+ * Works even if the user disables notification permissions for their navigation app,
+ * with zero hardcoded third-party map package names:
  *
  * 1. AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE (0 permissions, event-driven):
  *    Captures standard Android navigation guidance audio streams from any map app.
- * 2. LocationManager.GPS_PROVIDER ~1 Hz Keep-Alive Cadence (0 permissions):
- *    Detects sustained satellite lock requested by an active navigation session.
- * 3. Dynamic geo: / CATEGORY_MAPS Foreground Service Discovery (Optional PACKAGE_USAGE_STATS on API 29+):
+ * 2. Dynamic geo: / CATEGORY_MAPS Foreground Service Discovery (Optional PACKAGE_USAGE_STATS on API 29+):
  *    Resolves installed map apps dynamically via Android PackageManager (RFC 5870 geo: handlers)
- *    and inspects UsageEvents.Event.FOREGROUND_SERVICE_START / STOP in the kernel.
+ *    and inspects UsageEvents.Event.FOREGROUND_SERVICE_START / STOP when navigation is muted.
  */
 class NavigationKeepAliveDetector(context: Context) {
 
     companion object {
         private const val NAV_AUDIO_HOLD_MS = 5 * 60_000L
-        private const val GNSS_PULSE_WINDOW_MS = 14_000L
-        private const val GNSS_MIN_FIXES_IN_WINDOW = 6
         private const val FGS_QUERY_MIN_INTERVAL_MS = 20_000L
         private const val FGS_LOOKBACK_WINDOW_MS = 4 * 3600_000L
         private const val MAP_PKG_CACHE_TTL_MS = 5 * 60_000L
@@ -97,8 +88,6 @@ class NavigationKeepAliveDetector(context: Context) {
     private var lastMapDiscoveryMs: Long = 0L
     private var discoveredMapPackages: Set<String> = emptySet()
 
-    private val recentGpsFixTimes = ArrayDeque<Long>(24)
-
     private val _state = MutableStateFlow(NavKeepAliveSnapshot())
     val state: StateFlow<NavKeepAliveSnapshot> = _state.asStateFlow()
 
@@ -137,40 +126,25 @@ class NavigationKeepAliveDetector(context: Context) {
     }
 
     @Synchronized
-    fun onPassiveLocationReceived(provider: String?, nowMs: Long) {
-        if (provider == LocationManager.GPS_PROVIDER) {
-            if (recentGpsFixTimes.size >= 24) recentGpsFixTimes.removeFirst()
-            recentGpsFixTimes.addLast(nowMs)
-        }
-        pruneStaleGpsFixes(nowMs)
-    }
-
-    @Synchronized
     fun snapshot(nowMs: Long, allowFgsQuery: Boolean): NavKeepAliveSnapshot {
-        pruneStaleGpsFixes(nowMs)
-        val highFreqGnss = recentGpsFixTimes.size >= GNSS_MIN_FIXES_IN_WINDOW
         val recentNavVoice = lastNavAudioActiveMs > 0L && (nowMs - lastNavAudioActiveMs) <= NAV_AUDIO_HOLD_MS
 
-        if (allowFgsQuery && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasUsageStatsPermission(appContext)) {
-            if (nowMs - lastFgsQueryMs >= FGS_QUERY_MIN_INTERVAL_MS) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !hasUsageStatsPermission(appContext)) {
+            cachedMapFgsPkg = null
+            lastFgsQueryMs = 0L
+        } else if (allowFgsQuery) {
+            if (lastFgsQueryMs == 0L || nowMs - lastFgsQueryMs >= FGS_QUERY_MIN_INTERVAL_MS) {
                 lastFgsQueryMs = nowMs
                 cachedMapFgsPkg = queryActiveMapForegroundService(nowMs)
             }
-        } else {
+        } else if (lastFgsQueryMs > 0L && nowMs - lastFgsQueryMs > FGS_QUERY_MIN_INTERVAL_MS * 3) {
             cachedMapFgsPkg = null
         }
 
         return NavKeepAliveSnapshot(
             hasRecentNavVoiceAudio = recentNavVoice,
-            hasHighFreqGnssPulse = highFreqGnss,
             activeMapForegroundServicePkg = cachedMapFgsPkg
         ).also { _state.value = it }
-    }
-
-    private fun pruneStaleGpsFixes(nowMs: Long) {
-        while (recentGpsFixTimes.isNotEmpty() && nowMs - recentGpsFixTimes.first() > GNSS_PULSE_WINDOW_MS) {
-            recentGpsFixTimes.removeFirst()
-        }
     }
 
     private fun emitSnapshot(nowMs: Long) {

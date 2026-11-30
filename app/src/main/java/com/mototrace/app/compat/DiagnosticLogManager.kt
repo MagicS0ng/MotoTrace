@@ -235,7 +235,6 @@ object DiagnosticLogManager {
                 appendLine("btExclusiveMode    : ${cfg.enableBluetoothAssist}")
                 appendLine("selectedHeadsets   : [${cfg.selectedHeadsetKeys.size}] $maskedSelected")
                 appendLine("navKeepAliveAssist : ${cfg.enableNavKeepAliveAssist} (effective=${!cfg.enableBluetoothAssist && cfg.enableNavKeepAliveAssist})")
-                appendLine("activeGpsBoost     : ${cfg.activeGpsBoost} (effectiveInPassive=${!cfg.enableBluetoothAssist && cfg.activeGpsBoost})")
                 appendLine("musicMemory        : ${cfg.enableMusicMemory}")
             } else {
                 appendLine("configStore        : unavailable")
@@ -256,10 +255,9 @@ object DiagnosticLogManager {
             appendLine("activeRideId       : ${rt.activeRideId ?: "none"}")
             appendLine("liveDistanceM      : ${String.format(Locale.US, "%.1f", rt.liveDistanceMeters)}")
             appendLine("candidateMeters    : ${String.format(Locale.US, "%.1f", rt.candidateMeters)}")
-            appendLine("motoConfidence     : ${String.format(Locale.US, "%.2f", rt.motoConfidence)}")
             appendLine("headsetConnected   : ${rt.isSelectedHeadsetConnected} (${rt.connectedHeadsetName ?: "-"})")
+            appendLine("navActive          : ${rt.isNavKeepAliveActive}")
             appendLine("lastSpeedKmh       : ${String.format(Locale.US, "%.1f", rt.lastSpeedKmh)}")
-            appendLine("lastRejected       : ${rt.lastRejectedTransport}")
             appendLine()
         }
     }

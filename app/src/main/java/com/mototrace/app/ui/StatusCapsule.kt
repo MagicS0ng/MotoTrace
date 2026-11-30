@@ -33,11 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mototrace.app.R
 import com.mototrace.app.compat.PermissionSnapshot
-import com.mototrace.app.domain.DetectedTransport
 import com.mototrace.app.domain.RideStateMachine
 import com.mototrace.app.service.TrackingRuntimeState
-
-private const val REJECTION_NOTICE_TTL_MS = 75_000L
 
 internal enum class StatusCapsuleAction {
     GRANT_ALL_PERMS,
@@ -121,8 +118,6 @@ fun ExpandableStatusCapsule(
     )
 
     val needsPerms = !permSnapshot.canTrackPassively || !permSnapshot.canScanGalleryWithGps
-    val nowMs = System.currentTimeMillis()
-    val recentRejection = (nowMs - runtime.lastRejectedAtMs) in 0..REJECTION_NOTICE_TTL_MS
     val kmStr = UiFormatters.formatMetersAsKm(runtime.liveDistanceMeters)
 
     val presentation = when {
@@ -176,24 +171,6 @@ fun ExpandableStatusCapsule(
                 title = stringResource(R.string.hud_stopped_title),
                 subtitle = stringResource(R.string.hud_stopped_sub)
             )
-
-        recentRejection -> {
-            val filteredMsg = when (runtime.lastRejectedTransport) {
-                DetectedTransport.HIGH_SPEED_RAIL -> stringResource(R.string.hud_rejected_rail)
-                DetectedTransport.CAR_OR_BUS, DetectedTransport.HANDHELD_PASSENGER ->
-                    stringResource(R.string.hud_rejected_car)
-                else -> stringResource(R.string.hud_standby_passive_title)
-            }
-            StatusCapsulePresentation(
-                color = palette.statusReady,
-                pulse = false,
-                title = filteredMsg,
-                subtitle = stringResource(
-                    if (runtime.isBluetoothExclusiveMode) R.string.hud_standby_bt_waiting_sub
-                    else R.string.hud_standby_passive_sub
-                )
-            )
-        }
 
         else -> {
             val (shortLabel, subLabel) = when {

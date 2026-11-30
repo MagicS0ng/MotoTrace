@@ -169,7 +169,7 @@ class MapStyleTest {
     fun `quick style cycle preserves unrelated preferences and recovers from additional or unknown presets`() {
         var config = MapTileConfig(
             presetId = "vector_auto",
-            activeGpsBoost = true,
+            enableNavKeepAliveAssist = false,
             enableMusicMemory = false,
             selectedHeadsetKeys = setOf("test-headset"),
             customUrlTemplate = "https://example.test/style.json"
