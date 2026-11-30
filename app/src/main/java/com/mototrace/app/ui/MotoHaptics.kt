@@ -16,8 +16,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 
 enum class HapticKind {
     NONE,
@@ -93,22 +95,32 @@ fun Modifier.tactileClickable(
     onClick: () -> Unit
 ): Modifier = composed {
     val haptics = rememberMotoHaptics()
+    val isPixel = MotoTheme.style.isPixel
+    val density = LocalDensity.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) pressedScale else 1f,
+        targetValue = if (isPressed && enabled && !isPixel) pressedScale else 1f,
         animationSpec = spring(
             dampingRatio = 0.65f,
             stiffness = Spring.StiffnessMedium
         ),
         label = "tactileScale"
     )
+    // Classic 16-bit 1-pixel drop: snaps cleanly onto the offset shadow instead of blurry sub-pixel scaling
+    val pixelDropPx = if (isPixel && isPressed && enabled) {
+        with(density) { 2.dp.toPx() }
+    } else {
+        0f
+    }
 
     this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            translationX = pixelDropPx
+            translationY = pixelDropPx
         }
         .clickable(
             interactionSource = interactionSource,

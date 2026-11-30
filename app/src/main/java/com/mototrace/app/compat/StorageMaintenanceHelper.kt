@@ -6,7 +6,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.mototrace.app.ui.createMapLibrePixelHttpClient
 import org.maplibre.android.MapLibre
+import org.maplibre.android.module.http.HttpRequestUtil
 import org.maplibre.android.offline.OfflineManager
 import java.io.File
 import java.util.Locale
@@ -71,6 +73,9 @@ object StorageMaintenanceHelper {
         prepareCacheRoutingBeforeMapLibre(appCtx)
         MapLibre.getInstance(appCtx)
         if (mapLibreInitialized.compareAndSet(false, true)) {
+            runCatching {
+                HttpRequestUtil.setOkHttpClient(createMapLibrePixelHttpClient())
+            }
             runCatching {
                 val offlineManager = OfflineManager.getInstance(appCtx)
                 offlineManager.runPackDatabaseAutomatically(true)

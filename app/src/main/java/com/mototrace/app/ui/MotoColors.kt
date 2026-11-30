@@ -11,6 +11,12 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.mototrace.app.R
 import com.mototrace.app.data.AppThemeMode
 import com.mototrace.app.data.MapStyleColors
 
@@ -98,6 +104,116 @@ val LightMotoPalette = MotoPalette(
 )
 
 /**
+ * Curated Neo-Pixel Vintage Cartography Palette (Hue-Shifted Warm Parchment & Iron-Gall Ink).
+ * Avoids harsh pure black (#000000) and neon primaries in favor of Endesga/Resurrect-inspired
+ * warm cotton paper surfaces, deep plum-charcoal ink outlines, and earthy expedition accents.
+ */
+val PixelMotoPalette = MotoPalette(
+    isDark = false,
+    bgCanvas = Color(MapStyleColors.PIXEL_CANVAS_ARGB),
+    sheetSurface = Color(0xFFF5EFE0),
+    cardSurface = Color(0xFFEAE1CC),
+    cardElevated = Color(0xFFFBF7EC),
+    pillSurface = Color(0xFFDFD4BC),
+    hudGlass = Color(0xF7F5EFE0),
+    topScrimStart = Color(0x332B2328),
+    textPrimary = Color(0xFF2B2328),
+    textSecondary = Color(0xFF5F5149),
+    textMuted = Color(0xFF8B7C6F),
+    actionPrimaryBg = Color(0xFF2B2328),
+    actionPrimaryFg = Color(0xFFFAF5E8),
+    accent = Color(0xFFD65A31),
+    onAccent = Color(0xFFFFFBF2),
+    accentSoft = Color(0x26D65A31),
+    statusReady = Color(0xFF35875A),
+    statusWarning = Color(0xFFCE842C),
+    danger = Color(0xFFC83E4D),
+    dragHandle = Color(0xFF6B5C52),
+    divider = Color(0xFFCBBBA0),
+    mapPinFrameBg = Color(0xFFFBF7EC).toArgb()
+)
+
+/**
+ * 2-bit (4-shade) B&W handheld console LCD palette used exclusively during the Pixel Easter egg.
+ * Zero chromatic hues: crisp carbon ink (#121513), slate (#565B57), silver dot (#B5BAB3),
+ * and reflective paper-white LCD (#EDF0EC).
+ */
+val MonochromeGamePalette = MotoPalette(
+    isDark = false,
+    bgCanvas = Color(0xFFEDF0EC),
+    sheetSurface = Color(0xFFEDF0EC),
+    cardSurface = Color(0xFFDADFD8),
+    cardElevated = Color(0xFFF6F8F5),
+    pillSurface = Color(0xFFB5BAB3),
+    hudGlass = Color(0xF5EDF0EC),
+    topScrimStart = Color(0x36121513),
+    textPrimary = Color(0xFF121513),
+    textSecondary = Color(0xFF565B57),
+    textMuted = Color(0xFF767C77),
+    actionPrimaryBg = Color(0xFF121513),
+    actionPrimaryFg = Color(0xFFEDF0EC),
+    accent = Color(0xFF121513),
+    onAccent = Color(0xFFF6F8F5),
+    accentSoft = Color(0x22121513),
+    statusReady = Color(0xFF121513),
+    statusWarning = Color(0xFF565B57),
+    danger = Color(0xFF121513),
+    dragHandle = Color(0xFF565B57),
+    divider = Color(0xFFB5BAB3),
+    mapPinFrameBg = Color(0xFFF6F8F5).toArgb()
+)
+
+@Immutable
+data class MotoStyleTokens(
+    val isPixel: Boolean,
+    val inkBorder: Color,
+    val hardShadow: Color,
+    val bevelHighlight: Color,
+    val darkBevelHighlight: Color,
+    val pixelUnit: Dp,
+    val numericFont: FontFamily,
+    val isMonochromeGame: Boolean = false
+)
+
+val ClassicMotoStyle = MotoStyleTokens(
+    isPixel = false,
+    inkBorder = Color.Transparent,
+    hardShadow = Color.Transparent,
+    bevelHighlight = Color.Transparent,
+    darkBevelHighlight = Color.Transparent,
+    pixelUnit = 0.dp,
+    numericFont = FontFamily.Default
+)
+
+val PixelNumericFontFamily: FontFamily = FontFamily(
+    Font(R.font.silkscreen_regular, FontWeight.Normal),
+    Font(R.font.silkscreen_regular, FontWeight.Medium),
+    Font(R.font.silkscreen_bold, FontWeight.SemiBold),
+    Font(R.font.silkscreen_bold, FontWeight.Bold)
+)
+
+val PixelMotoStyle = MotoStyleTokens(
+    isPixel = true,
+    inkBorder = Color(0xFF2B2328),
+    hardShadow = Color(0xFFB7A78B),
+    bevelHighlight = Color(0xFFFFFDF7),
+    darkBevelHighlight = Color(0xFF4B3F46),
+    pixelUnit = 2.dp,
+    numericFont = PixelNumericFontFamily
+)
+
+val MonochromeGameStyle = MotoStyleTokens(
+    isPixel = true,
+    inkBorder = Color(0xFF121513),
+    hardShadow = Color(0xFFB5BAB3),
+    bevelHighlight = Color(0xFFFAFCF9),
+    darkBevelHighlight = Color(0xFF565B57),
+    pixelUnit = 2.dp,
+    numericFont = PixelNumericFontFamily,
+    isMonochromeGame = true
+)
+
+/**
  * Theme-invariant dark media overlay tokens for photo cards, altitude badges, and fullscreen lightbox.
  */
 object MotoOverlayColors {
@@ -118,20 +234,29 @@ object MotoMapColors {
     val DarkVectorBgArgb: Int = MapStyleColors.DARK_VECTOR_BG_ARGB.toInt()
     const val DarkCasingHex = "#0B0C0E"
     const val LightCasingHex = "#FFFFFF"
+    const val PixelCasingHex = "#2B2328"
+    const val MonoTrackCoreHex = "#121513"
+    const val MonoTrackCasingHex = "#F6F8F5"
     const val MarkerRingHex = "#FFFFFF"
+    const val PixelMarkerRingHex = "#FBF7EC"
     const val StartEndpointHex = "#22C55E"
+    const val PixelStartEndpointHex = "#35875A"
     const val PinShadowArgb: Int = 0x78000000
+    const val PixelPinShadowArgb: Int = 0xB82B2328.toInt()
+    const val PixelInkArgb: Int = 0xFF2B2328.toInt()
+    const val PixelHighlightArgb: Int = 0xFFFFFDF7.toInt()
     val PinPlaceholderArgb: Int = Color(0xFF34373E).toArgb()
 
     val SwatchDark = Color(0xFF17181B)
     val SwatchLight = Color(MapStyleColors.LIGHT_CANVAS_ARGB)
     val SwatchSatellite = Color(0xFF1B2B21)
+    val SwatchPixelTerrain = Color(0xFF7EA67B)
     val SwatchRoute = DarkMotoPalette.accent
 }
 
 /**
  * Curated multi-track color spectrum with distinct hues across consecutive rides and crisp contrast
- * on both dark & light vector maps.
+ * on dark, light, and vintage pixel maps.
  */
 object RideTrackColors {
     private val darkSpectrum = listOf(
@@ -160,8 +285,32 @@ object RideTrackColors {
         Color(0xFF16A34A)
     )
 
-    fun colorForRide(rideId: Long, isDark: Boolean = true): Color {
-        val list = if (isDark) darkSpectrum else lightSpectrum
+    // Hue-shifted vintage cartography inks inspired by Endesga 32 / Resurrect 64
+    private val pixelSpectrum = listOf(
+        Color(0xFF2B6CB0),
+        Color(0xFFD65A31),
+        Color(0xFF2F855A),
+        Color(0xFFC67D24),
+        Color(0xFF7C4D8B),
+        Color(0xFFC83E4D),
+        Color(0xFF277D7B),
+        Color(0xFF3B5DC9),
+        Color(0xFF9C7A1F),
+        Color(0xFF4F8A47)
+    )
+
+    fun colorForRide(
+        rideId: Long,
+        isDark: Boolean = true,
+        isPixel: Boolean = false,
+        isMonochromeGame: Boolean = false
+    ): Color {
+        if (isMonochromeGame) return MonochromeGamePalette.textPrimary
+        val list = when {
+            isPixel -> pixelSpectrum
+            isDark -> darkSpectrum
+            else -> lightSpectrum
+        }
         // Coprime step (gcd(7, 10) == 1) spreads consecutive ride IDs across all 10 hues without adjacent collisions
         val index = (rideId * 7L).mod(list.size)
         return list[index]
@@ -174,6 +323,7 @@ object RideTrackColors {
 }
 
 val LocalMotoPalette = staticCompositionLocalOf { DarkMotoPalette }
+val LocalMotoStyle = staticCompositionLocalOf { ClassicMotoStyle }
 
 private val DarkM3Scheme = darkColorScheme(
     primary = DarkMotoPalette.accent,
@@ -215,30 +365,95 @@ private val LightM3Scheme = lightColorScheme(
     outlineVariant = LightMotoPalette.divider
 )
 
+private val PixelM3Scheme = lightColorScheme(
+    primary = PixelMotoPalette.accent,
+    onPrimary = PixelMotoPalette.onAccent,
+    secondary = PixelMotoPalette.statusReady,
+    surface = PixelMotoPalette.sheetSurface,
+    surfaceVariant = PixelMotoPalette.cardSurface,
+    surfaceContainerLowest = PixelMotoPalette.bgCanvas,
+    surfaceContainerLow = PixelMotoPalette.sheetSurface,
+    surfaceContainer = PixelMotoPalette.cardSurface,
+    surfaceContainerHigh = PixelMotoPalette.cardElevated,
+    surfaceContainerHighest = PixelMotoPalette.pillSurface,
+    surfaceTint = Color.Transparent,
+    background = PixelMotoPalette.bgCanvas,
+    onSurface = PixelMotoPalette.textPrimary,
+    onSurfaceVariant = PixelMotoPalette.textSecondary,
+    onBackground = PixelMotoPalette.textPrimary,
+    outline = PixelMotoPalette.divider,
+    outlineVariant = PixelMotoPalette.divider
+)
+
+private val MonochromeGameM3Scheme = lightColorScheme(
+    primary = MonochromeGamePalette.accent,
+    onPrimary = MonochromeGamePalette.onAccent,
+    secondary = MonochromeGamePalette.statusReady,
+    surface = MonochromeGamePalette.sheetSurface,
+    surfaceVariant = MonochromeGamePalette.cardSurface,
+    surfaceContainerLowest = MonochromeGamePalette.bgCanvas,
+    surfaceContainerLow = MonochromeGamePalette.sheetSurface,
+    surfaceContainer = MonochromeGamePalette.cardSurface,
+    surfaceContainerHigh = MonochromeGamePalette.cardElevated,
+    surfaceContainerHighest = MonochromeGamePalette.pillSurface,
+    surfaceTint = Color.Transparent,
+    background = MonochromeGamePalette.bgCanvas,
+    onSurface = MonochromeGamePalette.textPrimary,
+    onSurfaceVariant = MonochromeGamePalette.textSecondary,
+    onBackground = MonochromeGamePalette.textPrimary,
+    outline = MonochromeGamePalette.divider,
+    outlineVariant = MonochromeGamePalette.divider
+)
+
 object MotoTheme {
     val palette: MotoPalette
         @Composable
         @ReadOnlyComposable
         get() = LocalMotoPalette.current
+
+    val style: MotoStyleTokens
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalMotoStyle.current
 }
 
 @Composable
 fun resolveIsDarkTheme(themeMode: AppThemeMode): Boolean = when (themeMode) {
     AppThemeMode.SYSTEM -> isSystemInDarkTheme()
     AppThemeMode.DARK -> true
-    AppThemeMode.LIGHT -> false
+    AppThemeMode.LIGHT, AppThemeMode.PIXEL -> false
 }
 
 @Composable
 fun MotoTraceTheme(
     themeMode: AppThemeMode,
+    isMonochromeGame: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val isPixel = themeMode == AppThemeMode.PIXEL
     val useDark = resolveIsDarkTheme(themeMode)
-    val palette = if (useDark) DarkMotoPalette else LightMotoPalette
-    val m3Scheme = if (useDark) DarkM3Scheme else LightM3Scheme
+    val palette = when {
+        isMonochromeGame -> MonochromeGamePalette
+        isPixel -> PixelMotoPalette
+        useDark -> DarkMotoPalette
+        else -> LightMotoPalette
+    }
+    val m3Scheme = when {
+        isMonochromeGame -> MonochromeGameM3Scheme
+        isPixel -> PixelM3Scheme
+        useDark -> DarkM3Scheme
+        else -> LightM3Scheme
+    }
+    val style = when {
+        isMonochromeGame -> MonochromeGameStyle
+        isPixel -> PixelMotoStyle
+        else -> ClassicMotoStyle
+    }
 
-    CompositionLocalProvider(LocalMotoPalette provides palette) {
+    CompositionLocalProvider(
+        LocalMotoPalette provides palette,
+        LocalMotoStyle provides style
+    ) {
         MaterialTheme(
             colorScheme = m3Scheme,
             content = content

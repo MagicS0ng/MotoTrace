@@ -88,7 +88,11 @@ private data class MapPhotoCluster(
 
 private class MapHolder {
     var map: MapLibreMap? by mutableStateOf(null)
-    var appliedStyleKey: Pair<MapStyle, Boolean>? = null
+    var appliedStyleKey: Triple<MapStyle, Boolean, Boolean>? = null
+    var appliedLayerPaintSig: Int = 0
+    var appliedMonoHardwareLayer: Boolean = false
+    var activeReplayRideId: Long? = null
+    var savedCameraBeforeReplay: CameraPosition? = null
     var lastFitTrigger: Int = -1
     var lastFocusTarget: Pair<Double, Double>? = null
     var isUserGesture: Boolean = false
@@ -110,8 +114,12 @@ fun MotoMapView(
     showPhotos: Boolean,
     tileConfig: MapTileConfig,
     isDarkTheme: Boolean,
+    isPixelTheme: Boolean = false,
+    isMonochromeGame: Boolean = false,
+    routeReplayFrame: RouteReplayFrame? = null,
     topOverlayPaddingPx: Int,
     bottomOverlayPaddingPx: Int,
+    replayBottomPaddingPx: Int = bottomOverlayPaddingPx,
     focusTarget: Pair<Double, Double>?,
     fitTrigger: Int,
     onSelectRideFromMap: (Long) -> Unit,
@@ -119,6 +127,7 @@ fun MotoMapView(
     onUserPanCenterChanged: (lat: Double, lon: Double, zoom: Double) -> Unit,
     onUserPanSettled: (lat: Double, lon: Double, zoom: Double) -> Unit,
     modifier: Modifier = Modifier,
+    onViewportCenterSnapshot: (lat: Double, lon: Double) -> Unit = { _, _ -> },
     onPhotoLoadError: (RidePhotoEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -136,10 +145,12 @@ fun MotoMapView(
     val currentUseGcj02 by rememberUpdatedState(tileConfig.effectiveGcj02)
     val currentTopPad by rememberUpdatedState(topOverlayPaddingPx)
     val currentBotPad by rememberUpdatedState(bottomOverlayPaddingPx)
+    val currentIsReplayActive by rememberUpdatedState(routeReplayFrame != null)
     val currentOnSelectRide by rememberUpdatedState(onSelectRideFromMap)
     val currentOnClusterClick by rememberUpdatedState(onClusterClick)
     val currentOnUserPanMove by rememberUpdatedState(onUserPanCenterChanged)
     val currentOnUserPanIdle by rememberUpdatedState(onUserPanSettled)
+    val currentOnViewportCenter by rememberUpdatedState(onViewportCenterSnapshot)
     val currentOnPhotoLoadError by rememberUpdatedState(onPhotoLoadError)
 
     val mapView = remember {
@@ -150,10 +161,10 @@ fun MotoMapView(
             trackSegments = trackSegments,
             useGcj02 = tileConfig.effectiveGcj02
         )
-        val loadBgArgb = if (isDarkTheme) {
-            DarkMotoPalette.bgCanvas.toArgb()
-        } else {
-            LightMotoPalette.bgCanvas.toArgb()
+        val loadBgArgb = when {
+            isPixelTheme -> PixelMotoPalette.bgCanvas.toArgb()
+            isDarkTheme -> DarkMotoPalette.bgCanvas.toArgb()
+            else -> LightMotoPalette.bgCanvas.toArgb()
         }
         val options = MapLibreMapOptions.createFromAttributes(context)
             .textureMode(true)
@@ -205,8 +216,7 @@ fun MotoMapView(
                     if (zInt != zoomBucket) {
                         zoomBucket = zInt
                     }
-                    if (holder.isUserGesture && width > 0 && height > 0) {
-                        holder.isUserGesture = false
+                    if (width > 0 && height > 0) {
                         val (wLat, wLon) = resolveVisibleCenterWgs84(
                             mlMap = mlMap,
                             viewWidth = width,
@@ -215,11 +225,20 @@ fun MotoMapView(
                             bottomOverlayPaddingPx = currentBotPad,
                             useGcj02 = currentUseGcj02
                         )
-                        currentOnUserPanIdle(wLat, wLon, mlMap.cameraPosition.zoom)
+                        if (!currentIsReplayActive) {
+                            currentOnViewportCenter(wLat, wLon)
+                        }
+                        if (holder.isUserGesture) {
+                            holder.isUserGesture = false
+                            if (!currentIsReplayActive) {
+                                currentOnUserPanIdle(wLat, wLon, mlMap.cameraPosition.zoom)
+                            }
+                        }
                     }
                 }
 
                 mlMap.addOnMapClickListener { tapLatLng ->
+                    if (currentIsReplayActive) return@addOnMapClickListener true
                     val style = mlMap.style ?: return@addOnMapClickListener false
                     if (!style.isFullyLoaded) return@addOnMapClickListener false
 
@@ -287,9 +306,19 @@ fun MotoMapView(
     }
 
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.monochromeHandheldMapEffect(isMonochromeGame),
         factory = { mapView },
         update = { mv ->
+            val wantHwMono = isMonochromeGame && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+            if (holder.appliedMonoHardwareLayer != wantHwMono) {
+                holder.appliedMonoHardwareLayer = wantHwMono
+                if (wantHwMono) {
+                    mv.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, createMonochromeHardwarePaint())
+                } else {
+                    mv.setLayerType(android.view.View.LAYER_TYPE_NONE, null)
+                }
+            }
+
             val mlMap = holder.map ?: return@AndroidView
             val ctx = mv.context
             // Read reactive triggers so Compose invokes update when they change
@@ -302,29 +331,146 @@ fun MotoMapView(
 
             // 1. Style Loading & Locale-Aware Vector Typography Upgrade
             val mapStyle = tileConfig.resolveStyle(isDarkTheme)
-            val styleKey = mapStyle to isDarkTheme
+            val styleKey = Triple(mapStyle, isDarkTheme, isPixelTheme)
             if (holder.appliedStyleKey != styleKey) {
                 holder.appliedStyleKey = styleKey
+                holder.appliedLayerPaintSig = 0
                 holder.registeredIcons.clear()
                 holder.lastTracksGeoSignature = 0
                 holder.lastPhotosSignature = 0
                 val builder = mapStyle.toStyleBuilder()
                 mlMap.setStyle(builder) { loadedStyle ->
                     upgradeVectorLabelsAndPalette(loadedStyle, mapStyle)
-                    ensureMotoDataLayers(loadedStyle, isDarkTheme)
+                    if (isPixelTheme && mapStyle is MapStyle.Remote) {
+                        applyPixelVectorStyle(loadedStyle)
+                    }
+                    ensureMotoDataLayers(loadedStyle, isDarkTheme, isPixelTheme, isMonochromeGame)
+                    holder.appliedLayerPaintSig = Triple(isDarkTheme, isPixelTheme, isMonochromeGame).hashCode()
                     styleTick++
                 }
             }
 
             val style = mlMap.style
             if (style != null && style.isFullyLoaded) {
-                ensureMotoDataLayers(style, isDarkTheme)
+                ensureMotoDataLayers(style, isDarkTheme, isPixelTheme, isMonochromeGame)
+                val paintSig = Triple(isDarkTheme, isPixelTheme, isMonochromeGame).hashCode()
+                if (holder.appliedLayerPaintSig != paintSig) {
+                    holder.appliedLayerPaintSig = paintSig
+                    syncMotoDataLayerPaint(style, isDarkTheme, isPixelTheme, isMonochromeGame)
+                }
+
+                // 1b. B&W Handheld Route Growth Easter Egg Mode
+                if (routeReplayFrame != null) {
+                    if (holder.activeReplayRideId != routeReplayFrame.rideId) {
+                        if (holder.savedCameraBeforeReplay == null) {
+                            holder.savedCameraBeforeReplay = mlMap.cameraPosition
+                        }
+                        holder.activeReplayRideId = routeReplayFrame.rideId
+                        holder.lastTracksGeoSignature = 0
+                        holder.lastPhotosSignature = 0
+                        holder.currentClusterMap.clear()
+                        style.getSourceAs<GeoJsonSource>(SRC_PHOTOS)
+                            ?.setGeoJson(emptyFeatureCollection())
+
+                        if (mv.width > 0 && mv.height > 0 && routeReplayFrame.fullBoundsCoordsWgs84.size >= 2) {
+                            val d = ctx.resources.displayMetrics.density
+                            val padH = (38 * d).toInt()
+                            val padTop = (topOverlayPaddingPx + (32 * d).toInt()).coerceAtMost(mv.height / 3)
+                            val padBot = (replayBottomPaddingPx + (32 * d).toInt())
+                                .coerceAtMost((mv.height * 0.65f).toInt())
+                            val latLngs = routeReplayFrame.fullBoundsCoordsWgs84.map { (lat, lon) ->
+                                val (plat, plon) = projectToMapCoord(lat, lon, useGcj02)
+                                LatLng(plat, plon)
+                            }
+                            runCatching {
+                                val bounds = LatLngBounds.Builder().includes(latLngs).build()
+                                mlMap.animateCamera(
+                                    CameraUpdateFactory.newLatLngBounds(bounds, padH, padTop, padH, padBot),
+                                    380
+                                )
+                            }
+                        }
+                    }
+
+                    val coordsArr = JSONArray()
+                    routeReplayFrame.grownCoordsWgs84.forEach { (lat, lon) ->
+                        val (plat, plon) = projectToMapCoord(lat, lon, useGcj02)
+                        coordsArr.put(JSONArray().put(plon).put(plat))
+                    }
+                    val replayTracks = JSONArray().put(
+                        JSONObject()
+                            .put("type", "Feature")
+                            .put(
+                                "properties",
+                                JSONObject()
+                                    .put("rideId", routeReplayFrame.rideId)
+                                    .put("color", MotoMapColors.MonoTrackCoreHex)
+                                    .put("weight", 5.6)
+                                    .put("casingWeight", 10.2)
+                                    .put("opacity", 1.0)
+                                    .put("casingOpacity", 1.0)
+                            )
+                            .put(
+                                "geometry",
+                                JSONObject()
+                                    .put("type", "LineString")
+                                    .put("coordinates", coordsArr)
+                            )
+                    )
+                    val endpointFeatures = JSONArray()
+                    val (sLat, sLon) = projectToMapCoord(
+                        routeReplayFrame.startCoordWgs84.first,
+                        routeReplayFrame.startCoordWgs84.second,
+                        useGcj02
+                    )
+                    endpointFeatures.put(
+                        pointFeature(sLat, sLon, JSONObject().put("color", MotoMapColors.MonoTrackCoreHex))
+                    )
+                    if (routeReplayFrame.isGoalReached) {
+                        val (eLat, eLon) = projectToMapCoord(
+                            routeReplayFrame.endCoordWgs84.first,
+                            routeReplayFrame.endCoordWgs84.second,
+                            useGcj02
+                        )
+                        endpointFeatures.put(
+                            pointFeature(eLat, eLon, JSONObject().put("color", MotoMapColors.MonoTrackCoreHex))
+                        )
+                    }
+
+                    val (hLat, hLon) = projectToMapCoord(
+                        routeReplayFrame.headCoordWgs84.first,
+                        routeReplayFrame.headCoordWgs84.second,
+                        useGcj02
+                    )
+                    val cursorFeatures = JSONArray().put(
+                        pointFeature(hLat, hLon, JSONObject().put("color", MotoMapColors.MonoTrackCoreHex))
+                    )
+
+                    style.getSourceAs<GeoJsonSource>(SRC_TRACKS)
+                        ?.setGeoJson(featureCollection(replayTracks).toString())
+                    style.getSourceAs<GeoJsonSource>(SRC_ENDPOINTS)
+                        ?.setGeoJson(featureCollection(endpointFeatures).toString())
+                    style.getSourceAs<GeoJsonSource>(SRC_CURSOR)
+                        ?.setGeoJson(featureCollection(cursorFeatures).toString())
+                    return@AndroidView
+                } else if (holder.activeReplayRideId != null) {
+                    holder.activeReplayRideId = null
+                    holder.lastTracksGeoSignature = 0
+                    holder.lastPhotosSignature = 0
+                    val restoreCam = holder.savedCameraBeforeReplay
+                    holder.savedCameraBeforeReplay = null
+                    if (restoreCam != null) {
+                        runCatching {
+                            mlMap.animateCamera(CameraUpdateFactory.newCameraPosition(restoreCam), 420)
+                        }
+                    }
+                }
 
                 // 2. Multi-Color Vector Polylines + Endpoints
                 val tracksSig = Triple(
                     trackSegments.entries.sumOf { (k, v) -> k.hashCode() * 31 + v.size },
                     Triple(selectedRideId, viewportFocusedRideId, isDarkTheme),
-                    useGcj02
+                    useGcj02 to isPixelTheme
                 ).hashCode()
 
                 if (holder.lastTracksGeoSignature != tracksSig) {
@@ -344,7 +490,11 @@ fun MotoMapView(
 
                     orderedEntries.forEach { (rideId, pts) ->
                         if (pts.size < 2) return@forEach
-                        val baseColor = RideTrackColors.colorForRide(rideId, isDark = tileConfig.isMapVisuallyDark(isDarkTheme))
+                        val baseColor = RideTrackColors.colorForRide(
+                            rideId,
+                            isDark = tileConfig.isMapVisuallyDark(isDarkTheme),
+                            isPixel = isPixelTheme
+                        )
                         val hexColor = RideTrackColors.hexForColor(baseColor)
 
                         val isSelected = selectedRideId == rideId
@@ -360,9 +510,13 @@ fun MotoMapView(
                         val opacity = when {
                             isDimmed -> 0.25
                             isSelected || isViewportFocus -> 1.0
-                            else -> 0.90
+                            else -> 0.92
                         }
-                        val casingOpacity = if (isDimmed) 0.08 else 0.55
+                        val casingOpacity = when {
+                            isDimmed -> 0.08
+                            isPixelTheme -> 0.90
+                            else -> 0.55
+                        }
 
                         val coordsArr = JSONArray()
                         pts.forEach { pt ->
@@ -379,7 +533,7 @@ fun MotoMapView(
                                         .put("rideId", rideId)
                                         .put("color", hexColor)
                                         .put("weight", weight)
-                                        .put("casingWeight", weight + 2.4)
+                                        .put("casingWeight", weight + if (isPixelTheme) 3.0 else 2.4)
                                         .put("opacity", opacity)
                                         .put("casingOpacity", casingOpacity)
                                 )
@@ -394,8 +548,9 @@ fun MotoMapView(
                         if (isSelected || trackSegments.size == 1) {
                             val (sLat, sLon) = projectToMapCoord(pts.first().lat, pts.first().lon, useGcj02)
                             val (eLat, eLon) = projectToMapCoord(pts.last().lat, pts.last().lon, useGcj02)
+                            val startHex = if (isPixelTheme) MotoMapColors.PixelStartEndpointHex else MotoMapColors.StartEndpointHex
                             endpointFeatures.put(
-                                pointFeature(sLat, sLon, JSONObject().put("color", MotoMapColors.StartEndpointHex))
+                                pointFeature(sLat, sLon, JSONObject().put("color", startHex))
                             )
                             endpointFeatures.put(
                                 pointFeature(eLat, eLon, JSONObject().put("color", hexColor))
@@ -417,7 +572,8 @@ fun MotoMapView(
                     val dotColor = if (selectedRideId != null) {
                         val c = RideTrackColors.colorForRide(
                             selectedRideId,
-                            isDark = tileConfig.isMapVisuallyDark(isDarkTheme)
+                            isDark = tileConfig.isMapVisuallyDark(isDarkTheme),
+                            isPixel = isPixelTheme
                         )
                         RideTrackColors.hexForColor(c)
                     } else {
@@ -443,10 +599,10 @@ fun MotoMapView(
                 style.getSourceAs<GeoJsonSource>(SRC_CURSOR)
                     ?.setGeoJson(featureCollection(cursorFeatures).toString())
 
-                // 4. Clustered Polaroid Photo Pins
+                // 4. Clustered Polaroid / Pixel Photo Pins
                 val photosSig = Triple(
                     if (showPhotos) photos.hashCode() else 0,
-                    activeZoom to isDarkTheme,
+                    Triple(activeZoom, isDarkTheme, isPixelTheme),
                     useGcj02 to tTick
                 ).hashCode()
 
@@ -481,18 +637,31 @@ fun MotoMapView(
                                 }
                             }
 
-                            val iconId = "pin_${uriKey.hashCode()}_${cluster.items.size}_${palette.mapPinFrameBg}_${cachedBmp != null}"
+                            val pinModeTag = if (isPixelTheme) "px" else "cl"
+                            val iconId = "pin_${pinModeTag}_${uriKey.hashCode()}_${cluster.items.size}_${palette.mapPinFrameBg}_${cachedBmp != null}"
                             if (!holder.registeredIcons.contains(iconId)) {
-                                val pinBmp = buildPolaroidPinBitmap(
-                                    context = ctx,
-                                    thumb = cachedBmp,
-                                    count = cluster.items.size,
-                                    frameBgColor = palette.mapPinFrameBg,
-                                    accentColor = RideTrackColors.colorForRide(
-                                        cluster.cover.rideId,
-                                        isDark = true
-                                    ).toArgb()
-                                )
+                                val accentArgb = RideTrackColors.colorForRide(
+                                    cluster.cover.rideId,
+                                    isDark = true,
+                                    isPixel = isPixelTheme
+                                ).toArgb()
+                                val pinBmp = if (isPixelTheme) {
+                                    buildPixelPinBitmap(
+                                        context = ctx,
+                                        thumb = cachedBmp,
+                                        count = cluster.items.size,
+                                        frameBgColor = palette.mapPinFrameBg,
+                                        accentColor = accentArgb
+                                    )
+                                } else {
+                                    buildPolaroidPinBitmap(
+                                        context = ctx,
+                                        thumb = cachedBmp,
+                                        count = cluster.items.size,
+                                        frameBgColor = palette.mapPinFrameBg,
+                                        accentColor = accentArgb
+                                    )
+                                }
                                 style.addImage(iconId, pinBmp)
                                 holder.registeredIcons.add(iconId)
                             }
@@ -630,16 +799,77 @@ private fun upgradeVectorLabelsAndPalette(
     }
 }
 
-private fun ensureMotoDataLayers(style: Style, isDarkTheme: Boolean) {
+private fun resolveLayerThemeColors(
+    isDarkTheme: Boolean,
+    isPixelTheme: Boolean,
+    isMonochromeGame: Boolean
+): Triple<String, String, String> {
+    val casingColor = when {
+        isMonochromeGame -> MotoMapColors.MonoTrackCasingHex
+        isPixelTheme -> MotoMapColors.PixelCasingHex
+        isDarkTheme -> MotoMapColors.DarkCasingHex
+        else -> MotoMapColors.LightCasingHex
+    }
+    val ringColor = when {
+        isMonochromeGame -> MotoMapColors.MonoTrackCasingHex
+        isPixelTheme -> MotoMapColors.PixelMarkerRingHex
+        else -> MotoMapColors.MarkerRingHex
+    }
+    val strokeColor = if (isMonochromeGame) MotoMapColors.MonoTrackCoreHex else MotoMapColors.PixelCasingHex
+    return Triple(casingColor, ringColor, strokeColor)
+}
+
+private fun syncMotoDataLayerPaint(
+    style: Style,
+    isDarkTheme: Boolean,
+    isPixelTheme: Boolean,
+    isMonochromeGame: Boolean
+) {
+    val lineCap = if (isPixelTheme || isMonochromeGame) Property.LINE_CAP_SQUARE else Property.LINE_CAP_ROUND
+    val lineJoin = if (isPixelTheme || isMonochromeGame) Property.LINE_JOIN_MITER else Property.LINE_JOIN_ROUND
+    val (casingColor, ringColor, strokeColor) = resolveLayerThemeColors(isDarkTheme, isPixelTheme, isMonochromeGame)
+    val ringStrokeWidth = if (isMonochromeGame) 2.2f else if (isPixelTheme) 1.5f else 0f
+
+    (style.getLayer(LYR_TRACKS_CASING) as? LineLayer)?.setProperties(
+        PropertyFactory.lineCap(lineCap),
+        PropertyFactory.lineJoin(lineJoin),
+        PropertyFactory.lineColor(casingColor)
+    )
+    (style.getLayer(LYR_TRACKS_CORE) as? LineLayer)?.setProperties(
+        PropertyFactory.lineCap(lineCap),
+        PropertyFactory.lineJoin(lineJoin)
+    )
+    (style.getLayer(LYR_ENDPOINTS_RING) as? CircleLayer)?.setProperties(
+        PropertyFactory.circleColor(ringColor),
+        PropertyFactory.circleStrokeWidth(ringStrokeWidth),
+        PropertyFactory.circleStrokeColor(strokeColor)
+    )
+    (style.getLayer(LYR_CURSOR_RING) as? CircleLayer)?.setProperties(
+        PropertyFactory.circleColor(ringColor),
+        PropertyFactory.circleStrokeWidth(ringStrokeWidth),
+        PropertyFactory.circleStrokeColor(strokeColor)
+    )
+}
+
+private fun ensureMotoDataLayers(
+    style: Style,
+    isDarkTheme: Boolean,
+    isPixelTheme: Boolean = false,
+    isMonochromeGame: Boolean = false
+) {
+    val lineCap = if (isPixelTheme || isMonochromeGame) Property.LINE_CAP_SQUARE else Property.LINE_CAP_ROUND
+    val lineJoin = if (isPixelTheme || isMonochromeGame) Property.LINE_JOIN_MITER else Property.LINE_JOIN_ROUND
+    val (casingColor, ringColor, strokeColor) = resolveLayerThemeColors(isDarkTheme, isPixelTheme, isMonochromeGame)
+    val ringStrokeWidth = if (isMonochromeGame) 2.2f else if (isPixelTheme) 1.5f else 0f
+
     if (style.getSource(SRC_TRACKS) == null) {
         style.addSource(GeoJsonSource(SRC_TRACKS, emptyFeatureCollection()))
     }
     if (style.getLayer(LYR_TRACKS_CASING) == null) {
-        val casingColor = if (isDarkTheme) MotoMapColors.DarkCasingHex else MotoMapColors.LightCasingHex
         style.addLayer(
             LineLayer(LYR_TRACKS_CASING, SRC_TRACKS).withProperties(
-                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                PropertyFactory.lineCap(lineCap),
+                PropertyFactory.lineJoin(lineJoin),
                 PropertyFactory.lineColor(casingColor),
                 PropertyFactory.lineWidth(Expression.get("casingWeight")),
                 PropertyFactory.lineOpacity(Expression.get("casingOpacity"))
@@ -649,8 +879,8 @@ private fun ensureMotoDataLayers(style: Style, isDarkTheme: Boolean) {
     if (style.getLayer(LYR_TRACKS_CORE) == null) {
         style.addLayer(
             LineLayer(LYR_TRACKS_CORE, SRC_TRACKS).withProperties(
-                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                PropertyFactory.lineCap(lineCap),
+                PropertyFactory.lineJoin(lineJoin),
                 PropertyFactory.lineColor(Expression.toColor(Expression.get("color"))),
                 PropertyFactory.lineWidth(Expression.get("weight")),
                 PropertyFactory.lineOpacity(Expression.get("opacity"))
@@ -665,7 +895,9 @@ private fun ensureMotoDataLayers(style: Style, isDarkTheme: Boolean) {
         style.addLayer(
             CircleLayer(LYR_ENDPOINTS_RING, SRC_ENDPOINTS).withProperties(
                 PropertyFactory.circleRadius(6.5f),
-                PropertyFactory.circleColor(MotoMapColors.MarkerRingHex)
+                PropertyFactory.circleColor(ringColor),
+                PropertyFactory.circleStrokeWidth(ringStrokeWidth),
+                PropertyFactory.circleStrokeColor(strokeColor)
             )
         )
     }
@@ -708,7 +940,9 @@ private fun ensureMotoDataLayers(style: Style, isDarkTheme: Boolean) {
         style.addLayer(
             CircleLayer(LYR_CURSOR_RING, SRC_CURSOR).withProperties(
                 PropertyFactory.circleRadius(8.5f),
-                PropertyFactory.circleColor(MotoMapColors.MarkerRingHex)
+                PropertyFactory.circleColor(ringColor),
+                PropertyFactory.circleStrokeWidth(ringStrokeWidth),
+                PropertyFactory.circleStrokeColor(strokeColor)
             )
         )
     }

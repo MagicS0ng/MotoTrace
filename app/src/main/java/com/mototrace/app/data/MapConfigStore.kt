@@ -8,7 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class AppThemeMode(val id: String) {
     SYSTEM("system"),
     LIGHT("light"),
-    DARK("dark");
+    DARK("dark"),
+    PIXEL("pixel");
 
     companion object {
         fun fromId(id: String?): AppThemeMode =

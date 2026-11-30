@@ -53,6 +53,7 @@ fun HeroMileageSummary(
     subtitleContent: @Composable () -> Unit
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 2.dp)
@@ -60,8 +61,13 @@ fun HeroMileageSummary(
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 text = UiFormatters.formatKmValue(heroKm),
-                style = TabularStyle,
-                fontSize = if (compact) 26.sp else 31.sp,
+                style = motoNumericStyle(),
+                fontSize = when {
+                    style.isPixel && compact -> 23.sp
+                    style.isPixel -> 27.sp
+                    compact -> 26.sp
+                    else -> 31.sp
+                },
                 fontWeight = FontWeight.Bold,
                 color = palette.textPrimary
             )
@@ -87,6 +93,7 @@ fun ActiveRideActionButtons(
     onFinishRide: () -> Unit
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     when (phase) {
         RideStateMachine.Phase.RECORDING -> {
             Row(
@@ -94,18 +101,33 @@ fun ActiveRideActionButtons(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(palette.pillSurface)
-                        .tactileClickable(haptic = HapticKind.CLICK, onClick = onPauseRide),
+                    modifier = if (style.isPixel) {
+                        Modifier
+                            .padding(end = 2.dp, bottom = 2.dp)
+                            .size(40.dp)
+                            .pixelSurface(
+                                fillColor = palette.pillSurface,
+                                borderColor = style.inkBorder,
+                                shadowColor = style.hardShadow,
+                                bevelColor = style.bevelHighlight,
+                                pixelUnit = style.pixelUnit,
+                                shadowOffset = 2.dp
+                            )
+                            .tactileClickable(haptic = HapticKind.CLICK, onClick = onPauseRide)
+                    } else {
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(palette.pillSurface)
+                            .tactileClickable(haptic = HapticKind.CLICK, onClick = onPauseRide)
+                    },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Pause,
+                        imageVector = if (style.isPixel) PixelIcons.Pause else Icons.Rounded.Pause,
                         contentDescription = stringResource(R.string.notif_action_pause),
                         tint = palette.textPrimary,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(if (style.isPixel) 16.dp else 19.dp)
                     )
                 }
                 MotoPillButton(
@@ -160,8 +182,8 @@ fun ActiveRideActionButtons(
                 label = stringResource(R.string.notif_action_manual_start),
                 containerColor = palette.actionPrimaryBg,
                 contentColor = palette.actionPrimaryFg,
-                leadingIcon = Icons.Rounded.Add,
-                leadingIconSize = 17.dp,
+                leadingIcon = if (style.isPixel) PixelIcons.Add else Icons.Rounded.Add,
+                leadingIconSize = if (style.isPixel) 14.dp else 17.dp,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 horizontalPadding = 18.dp,

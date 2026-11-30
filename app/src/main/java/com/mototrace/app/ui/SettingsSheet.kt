@@ -92,14 +92,19 @@ private fun inspectSettingsDeviceStatus(context: Context, app: MotoTraceApp): Se
 fun SettingsSheet(
     currentConfig: MapTileConfig,
     onSaveConfig: (MapTileConfig) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isEasterEggRunning: Boolean = false,
+    onPixelComboStep: (Int) -> Unit = {},
+    onTriggerPixelEasterEgg: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val haptics = rememberMotoHaptics()
     val app = remember { context.applicationContext as MotoTraceApp }
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val pixelTapTracker = remember { PixelEasterEggTapTracker() }
 
     // Keep only the text field draft local to avoid cursor jumps during IME composition;
     // all toggle/selection settings read directly from currentConfig as the single source of truth.
@@ -178,16 +183,36 @@ fun SettingsSheet(
         onDismissRequest = onDismiss,
         containerColor = palette.sheetSurface,
         contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = if (style.isPixel) {
+            PixelSteppedShape(step = 3.dp, topOnly = true)
+        } else {
+            RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        },
         dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 6.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(palette.dragHandle)
-            )
+            if (style.isPixel) {
+                Row(
+                    modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(3) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .background(palette.dragHandle)
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = 6.dp)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.dragHandle)
+                )
+            }
         }
     ) {
         Column(
@@ -218,7 +243,7 @@ fun SettingsSheet(
                 )
             }
 
-            // 1. Appearance Mode Selector (System / Light / Dark)
+            // 1. Appearance Mode Selector (System / Light / Dark / Pixel)
             SettingsSectionCard(
                 title = stringResource(R.string.settings_section_theme),
                 contentSpacing = 10.dp
@@ -228,7 +253,26 @@ fun SettingsSheet(
                 MotoSegmentedControl(
                     labels = modes.map { stringResource(it.labelRes) },
                     selectedIndex = activeIdx,
-                    onSelect = { idx -> updateConfig { copy(themeMode = modes[idx]) } },
+                    onSelect = { idx ->
+                        val tappedMode = modes[idx]
+                        val tapResult = pixelTapTracker.onThemeOptionTapped(
+                            tappedMode = tappedMode,
+                            currentMode = currentConfig.themeMode,
+                            isReplayRunning = isEasterEggRunning,
+                            nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+                        )
+                        if (tappedMode != currentConfig.themeMode) {
+                            updateConfig { copy(themeMode = tappedMode) }
+                        }
+                        when (tapResult) {
+                            PixelTapResult.None -> Unit
+                            is PixelTapResult.ComboStep -> onPixelComboStep(tapResult.count)
+                            PixelTapResult.Triggered -> {
+                                haptics.confirm()
+                                onTriggerPixelEasterEgg()
+                            }
+                        }
+                    },
                     containerColor = palette.sheetSurface,
                     indicatorColor = palette.cardElevated
                 )
@@ -263,14 +307,27 @@ fun SettingsSheet(
                 ) {
                     BuiltinMapPreset.additionalStyles.forEach { preset ->
                         val selected = currentConfig.presetId == preset.id
-                        Box(
-                            modifier = Modifier
+                        val chipModifier = if (style.isPixel) {
+                            Modifier
+                                .padding(end = 2.dp, bottom = 2.dp)
+                                .pixelSurface(
+                                    fillColor = if (selected) palette.accentSoft else palette.sheetSurface,
+                                    borderColor = if (selected) palette.accent else style.inkBorder,
+                                    shadowColor = if (selected) palette.accent.copy(alpha = 0.35f) else style.hardShadow,
+                                    pixelUnit = 1.5.dp,
+                                    shadowOffset = 2.dp
+                                )
+                        } else {
+                            Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(if (selected) palette.accentSoft else palette.sheetSurface)
                                 .then(
                                     if (selected) Modifier.border(1.dp, palette.accent, RoundedCornerShape(50))
                                     else Modifier
                                 )
+                        }
+                        Box(
+                            modifier = chipModifier
                                 .tactileClickable(haptic = HapticKind.CLICK) {
                                     updateConfig {
                                         if (preset != BuiltinMapPreset.CUSTOM_BYOK) {
@@ -690,10 +747,8 @@ private fun SettingsSectionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = MotoTheme.palette
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = palette.cardSurface
-    ) {
+    val style = MotoTheme.style
+    val body: @Composable () -> Unit = {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(contentSpacing)
@@ -702,11 +757,35 @@ private fun SettingsSectionCard(
                 Text(
                     text = title,
                     fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = if (style.isPixel) FontWeight.SemiBold else FontWeight.Medium,
                     color = palette.textSecondary
                 )
             }
             content()
+        }
+    }
+    if (style.isPixel) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 2.dp, bottom = 2.dp)
+                .pixelSurface(
+                    fillColor = palette.cardSurface,
+                    borderColor = style.inkBorder,
+                    shadowColor = style.hardShadow,
+                    bevelColor = style.bevelHighlight,
+                    pixelUnit = style.pixelUnit,
+                    shadowOffset = 2.dp
+                )
+        ) {
+            body()
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = palette.cardSurface
+        ) {
+            body()
         }
     }
 }
@@ -766,12 +845,24 @@ private fun SettingsHintBanner(
     messageFontSize: androidx.compose.ui.unit.TextUnit = 12.sp
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.sheetSurface)
-            .then(if (bordered) Modifier.border(1.dp, palette.divider, RoundedCornerShape(12.dp)) else Modifier)
+            .then(
+                if (style.isPixel) {
+                    Modifier.pixelSurface(
+                        fillColor = palette.sheetSurface,
+                        borderColor = style.inkBorder,
+                        pixelUnit = 1.5.dp
+                    )
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.sheetSurface)
+                        .then(if (bordered) Modifier.border(1.dp, palette.divider, RoundedCornerShape(12.dp)) else Modifier)
+                }
+            )
             .padding(horizontal = 12.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -830,8 +921,22 @@ private fun MapSwatchCard(
     modifier: Modifier = Modifier
 ) {
     val palette = MotoTheme.palette
-    Column(
-        modifier = modifier
+    val style = MotoTheme.style
+    val cardModifier = if (style.isPixel) {
+        modifier
+            .padding(end = 2.dp, bottom = 2.dp)
+            .pixelSurface(
+                fillColor = palette.sheetSurface,
+                borderColor = if (selected) palette.accent else style.inkBorder,
+                shadowColor = if (selected) palette.accent.copy(alpha = 0.35f) else style.hardShadow,
+                bevelColor = style.bevelHighlight,
+                pixelUnit = style.pixelUnit,
+                shadowOffset = 2.dp
+            )
+            .tactileClickable(pressedScale = 0.96f, haptic = HapticKind.CLICK, onClick = onClick)
+            .padding(7.dp)
+    } else {
+        modifier
             .clip(RoundedCornerShape(14.dp))
             .background(palette.sheetSurface)
             .then(
@@ -839,23 +944,33 @@ private fun MapSwatchCard(
                 else Modifier
             )
             .tactileClickable(pressedScale = 0.96f, haptic = HapticKind.CLICK, onClick = onClick)
-            .padding(7.dp),
+            .padding(7.dp)
+    }
+
+    Column(
+        modifier = cardModifier,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(36.dp)
-                .clip(RoundedCornerShape(9.dp))
+                .clip(if (style.isPixel) PixelSteppedShape(1.dp) else RoundedCornerShape(9.dp))
+                .then(if (style.isPixel) Modifier.border(1.dp, style.inkBorder) else Modifier)
         ) {
             when (preset) {
                 BuiltinMapPreset.CN_AUTO -> {
-                    drawRect(MotoMapColors.SwatchDark, size = size.copy(width = size.width * 0.5f))
-                    drawRect(
-                        MotoMapColors.SwatchLight,
-                        topLeft = Offset(size.width * 0.5f, 0f),
-                        size = size.copy(width = size.width * 0.5f)
-                    )
+                    if (style.isPixel) {
+                        drawRect(PixelMotoPalette.bgCanvas)
+                        drawRect(Color(0xFF6AA4C4), size = size.copy(width = size.width * 0.44f))
+                    } else {
+                        drawRect(MotoMapColors.SwatchDark, size = size.copy(width = size.width * 0.5f))
+                        drawRect(
+                            MotoMapColors.SwatchLight,
+                            topLeft = Offset(size.width * 0.5f, 0f),
+                            size = size.copy(width = size.width * 0.5f)
+                        )
+                    }
                 }
                 BuiltinMapPreset.CN_DARK_TELEMETRY -> drawRect(MotoMapColors.SwatchDark)
                 BuiltinMapPreset.CN_FAST_ROAD,
@@ -863,21 +978,32 @@ private fun MapSwatchCard(
                 BuiltinMapPreset.CN_AMAP_ROAD,
                 BuiltinMapPreset.CUSTOM_BYOK -> drawRect(MotoMapColors.SwatchLight)
                 BuiltinMapPreset.CN_FAST_SAT -> drawRect(MotoMapColors.SwatchSatellite)
+                BuiltinMapPreset.PIXEL_TERRAIN -> drawRect(MotoMapColors.SwatchPixelTerrain)
             }
 
             val routePath = Path().apply {
-                moveTo(size.width * 0.14f, size.height * 0.78f)
-                quadraticTo(
-                    size.width * 0.48f,
-                    size.height * 0.22f,
-                    size.width * 0.86f,
-                    size.height * 0.28f
-                )
+                if (style.isPixel) {
+                    moveTo(size.width * 0.14f, size.height * 0.78f)
+                    lineTo(size.width * 0.42f, size.height * 0.78f)
+                    lineTo(size.width * 0.42f, size.height * 0.32f)
+                    lineTo(size.width * 0.86f, size.height * 0.32f)
+                } else {
+                    moveTo(size.width * 0.14f, size.height * 0.78f)
+                    quadraticTo(
+                        size.width * 0.48f,
+                        size.height * 0.22f,
+                        size.width * 0.86f,
+                        size.height * 0.28f
+                    )
+                }
             }
             drawPath(
                 path = routePath,
-                color = MotoMapColors.SwatchRoute,
-                style = Stroke(width = 6.5f, cap = StrokeCap.Round)
+                color = if (style.isPixel) PixelMotoPalette.accent else MotoMapColors.SwatchRoute,
+                style = Stroke(
+                    width = 6.5f,
+                    cap = if (style.isPixel) StrokeCap.Square else StrokeCap.Round
+                )
             )
         }
         Spacer(Modifier.height(5.dp))
@@ -903,6 +1029,7 @@ private fun BtHeadsetDropdownSelector(
     onDeviceClick: (SelectableBtDevice, Boolean) -> Unit
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val dropdownScrollState = rememberScrollState()
     var showOtherDevices by remember { mutableStateOf(false) }
 
@@ -954,9 +1081,20 @@ private fun BtHeadsetDropdownSelector(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.sheetSurface)
-            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .then(
+                if (style.isPixel) {
+                    Modifier.pixelSurface(
+                        fillColor = palette.sheetSurface,
+                        borderColor = if (expanded) palette.accent else style.inkBorder,
+                        pixelUnit = 1.5.dp
+                    )
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.sheetSurface)
+                        .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+                }
+            )
     ) {
         // Collapsed 1-line summary header bar
         Row(
@@ -1101,15 +1239,17 @@ private fun BtHeadsetDropdownSelector(
                             Box(
                                 modifier = Modifier
                                     .size(18.dp)
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .clip(if (style.isPixel) PixelSteppedShape(1.dp) else RoundedCornerShape(5.dp))
                                     .background(if (isSelected) palette.accent else Color.Transparent)
                                     .then(
                                         if (!isSelected) {
                                             Modifier.border(
                                                 1.5.dp,
-                                                palette.textMuted.copy(alpha = 0.65f),
-                                                RoundedCornerShape(5.dp)
+                                                if (style.isPixel) style.inkBorder else palette.textMuted.copy(alpha = 0.65f),
+                                                if (style.isPixel) PixelSteppedShape(1.dp) else RoundedCornerShape(5.dp)
                                             )
+                                        } else if (style.isPixel) {
+                                            Modifier.border(1.5.dp, style.inkBorder, PixelSteppedShape(1.dp))
                                         } else {
                                             Modifier
                                         }
@@ -1118,7 +1258,7 @@ private fun BtHeadsetDropdownSelector(
                             ) {
                                 if (isSelected) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Check,
+                                        imageVector = if (style.isPixel) PixelIcons.Check else Icons.Rounded.Check,
                                         contentDescription = null,
                                         tint = palette.onAccent,
                                         modifier = Modifier.size(13.dp)

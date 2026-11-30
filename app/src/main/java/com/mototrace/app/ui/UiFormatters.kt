@@ -23,6 +23,7 @@ val AppThemeMode.labelRes: Int
         AppThemeMode.SYSTEM -> R.string.theme_mode_system
         AppThemeMode.LIGHT -> R.string.theme_mode_light
         AppThemeMode.DARK -> R.string.theme_mode_dark
+        AppThemeMode.PIXEL -> R.string.theme_mode_pixel
     }
 
 @get:StringRes
@@ -32,6 +33,7 @@ val BuiltinMapPreset.shortTitleRes: Int
         BuiltinMapPreset.CN_DARK_TELEMETRY -> R.string.map_preset_dark
         BuiltinMapPreset.CN_FAST_ROAD -> R.string.map_preset_liberty
         BuiltinMapPreset.CN_FAST_SAT -> R.string.map_preset_satellite
+        BuiltinMapPreset.PIXEL_TERRAIN -> R.string.map_preset_pixel_terrain
         BuiltinMapPreset.VECTOR_POSITRON -> R.string.map_preset_positron
         BuiltinMapPreset.CN_AMAP_ROAD -> R.string.map_preset_road
         BuiltinMapPreset.CUSTOM_BYOK -> R.string.map_preset_custom

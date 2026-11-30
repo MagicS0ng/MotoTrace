@@ -68,6 +68,7 @@ fun SelectedRideDetailContent(
     onDelete: () -> Unit
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val haptics = rememberMotoHaptics()
     var menuExpanded by remember { mutableStateOf(false) }
     var activeScrubTsMs by remember(ride.id) { mutableLongStateOf(0L) }
@@ -83,7 +84,12 @@ fun SelectedRideDetailContent(
         else null
     }
 
-    val rideColor = RideTrackColors.colorForRide(ride.id, palette.isDark)
+    val rideColor = RideTrackColors.colorForRide(
+        ride.id,
+        palette.isDark,
+        style.isPixel,
+        style.isMonochromeGame
+    )
     val sep = stringResource(R.string.notif_part_sep)
     val durationLabel = formatHumanDuration(ride.endTimeMs - ride.startTimeMs)
     val headerMeta = listOfNotNull(
@@ -112,8 +118,8 @@ fun SelectedRideDetailContent(
                     label = stringResource(R.string.detail_back_all_rides),
                     containerColor = palette.cardSurface,
                     contentColor = palette.textPrimary,
-                    leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    leadingIconSize = 15.dp,
+                    leadingIcon = if (style.isPixel) PixelIcons.ArrowBack else Icons.AutoMirrored.Rounded.ArrowBack,
+                    leadingIconSize = if (style.isPixel) 14.dp else 15.dp,
                     horizontalPadding = 12.dp,
                     haptic = HapticKind.TICK,
                     onClick = onBackToOverview
@@ -135,18 +141,33 @@ fun SelectedRideDetailContent(
 
                     Box {
                         Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(palette.cardSurface)
-                                .tactileClickable(haptic = HapticKind.CLICK) { menuExpanded = true },
+                            modifier = if (style.isPixel) {
+                                Modifier
+                                    .padding(end = 2.dp, bottom = 2.dp)
+                                    .size(32.dp)
+                                    .pixelSurface(
+                                        fillColor = palette.cardSurface,
+                                        borderColor = style.inkBorder,
+                                        shadowColor = style.hardShadow,
+                                        bevelColor = style.bevelHighlight,
+                                        pixelUnit = style.pixelUnit,
+                                        shadowOffset = 2.dp
+                                    )
+                                    .tactileClickable(haptic = HapticKind.CLICK) { menuExpanded = true }
+                            } else {
+                                Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.cardSurface)
+                                    .tactileClickable(haptic = HapticKind.CLICK) { menuExpanded = true }
+                            },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.MoreHoriz,
+                                imageVector = if (style.isPixel) PixelIcons.MoreHoriz else Icons.Rounded.MoreHoriz,
                                 contentDescription = stringResource(R.string.common_more_actions),
                                 tint = palette.textPrimary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(if (style.isPixel) 15.dp else 18.dp)
                             )
                         }
 
@@ -202,8 +223,8 @@ fun SelectedRideDetailContent(
                             R.string.fmt_km_short,
                             UiFormatters.formatMetersAsKm(ride.distanceMeters)
                         ),
-                        style = TabularStyle,
-                        fontSize = 23.sp,
+                        style = motoNumericStyle(),
+                        fontSize = if (style.isPixel) 17.sp else 23.sp,
                         fontWeight = FontWeight.Bold,
                         color = rideColor
                     )
@@ -271,8 +292,19 @@ fun SelectedRideDetailContent(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.cardSurface)
+                            .then(
+                                if (style.isPixel) {
+                                    Modifier.pixelSurface(
+                                        fillColor = palette.cardSurface,
+                                        borderColor = style.inkBorder,
+                                        pixelUnit = style.pixelUnit
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(palette.cardSurface)
+                                }
+                            )
                             .tactileClickable(pressedScale = 0.98f, haptic = HapticKind.CLICK, onClick = onRescanPhotos)
                             .padding(vertical = 20.dp, horizontal = 16.dp),
                         contentAlignment = Alignment.Center
@@ -288,9 +320,23 @@ fun SelectedRideDetailContent(
                         itemsIndexed(photos, key = { _, p -> p.id }) { idx, ph ->
                             Box(
                                 modifier = Modifier
+                                    .then(if (style.isPixel) Modifier.padding(end = 2.dp, bottom = 2.dp) else Modifier)
                                     .width(104.dp)
                                     .height(80.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .then(
+                                        if (style.isPixel) {
+                                            Modifier
+                                                .pixelOutline(
+                                                    borderColor = style.inkBorder,
+                                                    pixelUnit = style.pixelUnit,
+                                                    shadowColor = style.hardShadow,
+                                                    shadowOffset = 2.dp
+                                                )
+                                                .clip(PixelSteppedShape(style.pixelUnit))
+                                        } else {
+                                            Modifier.clip(RoundedCornerShape(14.dp))
+                                        }
+                                    )
                                     .background(palette.cardSurface)
                                     .tactileClickable(
                                         pressedScale = 0.95f,
@@ -309,14 +355,14 @@ fun SelectedRideDetailContent(
                                         modifier = Modifier
                                             .align(Alignment.BottomStart)
                                             .padding(5.dp)
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .clip(if (style.isPixel) PixelSteppedShape(1.dp) else RoundedCornerShape(6.dp))
                                             .background(MotoOverlayColors.BadgeScrim)
                                             .padding(horizontal = 5.dp, vertical = 2.dp)
                                     ) {
                                         Text(
                                             text = stringResource(R.string.fmt_altitude_short, alt.toInt()),
-                                            style = TabularStyle,
-                                            fontSize = 10.sp,
+                                            style = motoNumericStyle(),
+                                            fontSize = if (style.isPixel) 9.sp else 10.sp,
                                             color = MotoOverlayColors.OnMediaPrimary
                                         )
                                     }
@@ -340,6 +386,7 @@ private fun ElevationProfileCard(
     onScrubSample: (sample: ElevationSample?, fromChart: Boolean) -> Unit
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val haptics = rememberMotoHaptics()
     var chartSample by remember(profile) { mutableStateOf<ElevationSample?>(null) }
 
@@ -358,11 +405,7 @@ private fun ElevationProfileCard(
         onDispose { onScrubSample(null, false) }
     }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = palette.cardSurface,
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    val cardContent: @Composable () -> Unit = {
         if (profile.size < 2) {
             Row(
                 modifier = Modifier
@@ -431,8 +474,8 @@ private fun ElevationProfileCard(
                         )
                         Text(
                             text = stringResource(R.string.elevation_range, minAlt.toInt(), maxAlt.toInt()),
-                            style = TabularStyle,
-                            fontSize = 12.sp,
+                            style = motoNumericStyle(),
+                            fontSize = if (style.isPixel) 10.sp else 12.sp,
                             color = palette.textMuted
                         )
                     }
@@ -492,82 +535,165 @@ private fun ElevationProfileCard(
                         return Offset(x, y)
                     }
 
-                    drawLine(
-                        color = palette.divider,
-                        start = Offset(0f, topPad + usableH * 0.5f),
-                        end = Offset(w, topPad + usableH * 0.5f),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                    drawLine(
-                        color = palette.divider,
-                        start = Offset(0f, topPad + usableH),
-                        end = Offset(w, topPad + usableH),
-                        strokeWidth = 1.dp.toPx()
-                    )
-
-                    val pts = profile.map(::mapPoint)
-                    val strokePath = Path().apply {
-                        moveTo(pts.first().x, pts.first().y)
-                        for (i in 1 until pts.size) {
-                            val prev = pts[i - 1]
-                            val cur = pts[i]
-                            val midX = (prev.x + cur.x) * 0.5f
-                            cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
+                    if (style.isPixel) {
+                        // Retro 16-bit stepped terrain elevation bar chart with subtle dot matrix grid
+                        val gridStep = 14.dp.toPx()
+                        val dotPx = 1.5.dp.toPx()
+                        var gx = gridStep * 0.5f
+                        while (gx < w) {
+                            var gy = topPad
+                            while (gy <= topPad + usableH) {
+                                drawRect(
+                                    color = palette.divider,
+                                    topLeft = Offset(gx, gy),
+                                    size = androidx.compose.ui.geometry.Size(dotPx, dotPx)
+                                )
+                                gy += gridStep
+                            }
+                            gx += gridStep
                         }
-                    }
 
-                    val fillPath = Path().apply {
-                        addPath(strokePath)
-                        lineTo(pts.last().x, h)
-                        lineTo(pts.first().x, h)
-                        close()
-                    }
+                        val columns = 28
+                        val colW = w / columns
+                        val gap = 1.5.dp.toPx().coerceAtMost(colW * 0.25f)
+                        val barW = (colW - gap).coerceAtLeast(2f)
+                        val baseY = topPad + usableH
+                        val capH = 2.5.dp.toPx()
 
-                    drawPath(
-                        path = fillPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                routeColor.copy(alpha = 0.28f),
-                                routeColor.copy(alpha = 0.02f)
-                            ),
-                            startY = 0f,
-                            endY = h
+                        for (c in 0 until columns) {
+                            val prog = (c + 0.5f) / columns
+                            val sample = ElevationProfileInterpolator.interpolateAt(profile, prog) ?: continue
+                            val normY = ((sample.altitudeM - minAlt) / altSpan).toFloat().coerceIn(0f, 1f)
+                            val quantizedSteps = (normY * 12f).toInt().coerceIn(1, 12)
+                            val barTop = baseY - usableH * (quantizedSteps / 12f)
+                            val xLeft = c * colW + gap * 0.5f
+                            val barH = (baseY - barTop).coerceAtLeast(capH)
+
+                            val isActiveCol = activeSample != null &&
+                                (activeSample.progress * columns).toInt().coerceIn(0, columns - 1) == c
+
+                            drawRect(
+                                color = if (isActiveCol) routeColor.copy(alpha = 0.55f) else routeColor.copy(alpha = 0.28f),
+                                topLeft = Offset(xLeft, barTop),
+                                size = androidx.compose.ui.geometry.Size(barW, barH)
+                            )
+                            drawRect(
+                                color = if (isActiveCol) style.inkBorder else routeColor,
+                                topLeft = Offset(xLeft, barTop),
+                                size = androidx.compose.ui.geometry.Size(barW, capH)
+                            )
+                        }
+
+                        // Pixel baseline rail
+                        drawRect(
+                            color = style.inkBorder,
+                            topLeft = Offset(0f, baseY),
+                            size = androidx.compose.ui.geometry.Size(w, 2.dp.toPx())
                         )
-                    )
 
-                    drawPath(
-                        path = strokePath,
-                        color = routeColor,
-                        style = Stroke(
-                            width = 2.6.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
-                        )
-                    )
-
-                    activeSample?.let { sel ->
-                        val cursor = mapPoint(sel)
+                        activeSample?.let { sel ->
+                            val cursor = mapPoint(sel)
+                            val dashH = 4.dp.toPx()
+                            var dy = 2f
+                            while (dy < baseY) {
+                                drawRect(
+                                    color = style.inkBorder.copy(alpha = 0.55f),
+                                    topLeft = Offset(cursor.x - 1.dp.toPx(), dy),
+                                    size = androidx.compose.ui.geometry.Size(2.dp.toPx(), dashH.coerceAtMost(baseY - dy))
+                                )
+                                dy += dashH * 2f
+                            }
+                            val outer = 10.dp.toPx()
+                            val inner = 6.dp.toPx()
+                            drawRect(
+                                color = style.inkBorder,
+                                topLeft = Offset(cursor.x - outer / 2f, cursor.y - outer / 2f),
+                                size = androidx.compose.ui.geometry.Size(outer, outer)
+                            )
+                            drawRect(
+                                color = palette.cardElevated,
+                                topLeft = Offset(cursor.x - inner / 2f, cursor.y - inner / 2f),
+                                size = androidx.compose.ui.geometry.Size(inner, inner)
+                            )
+                        }
+                    } else {
                         drawLine(
-                            color = palette.textPrimary.copy(alpha = 0.35f),
-                            start = Offset(cursor.x, 2f),
-                            end = Offset(cursor.x, h - 2f),
-                            strokeWidth = 1.2.dp.toPx()
+                            color = palette.divider,
+                            start = Offset(0f, topPad + usableH * 0.5f),
+                            end = Offset(w, topPad + usableH * 0.5f),
+                            strokeWidth = 1.dp.toPx()
                         )
-                        drawCircle(
-                            color = routeColor.copy(alpha = 0.28f),
-                            radius = 9.dp.toPx(),
-                            center = cursor
+                        drawLine(
+                            color = palette.divider,
+                            start = Offset(0f, topPad + usableH),
+                            end = Offset(w, topPad + usableH),
+                            strokeWidth = 1.dp.toPx()
                         )
-                        drawCircle(
-                            color = palette.onAccent,
-                            radius = 5.5.dp.toPx(),
-                            center = cursor
+
+                        val pts = profile.map(::mapPoint)
+                        val strokePath = Path().apply {
+                            moveTo(pts.first().x, pts.first().y)
+                            for (i in 1 until pts.size) {
+                                val prev = pts[i - 1]
+                                val cur = pts[i]
+                                val midX = (prev.x + cur.x) * 0.5f
+                                cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
+                            }
+                        }
+
+                        val fillPath = Path().apply {
+                            addPath(strokePath)
+                            lineTo(pts.last().x, h)
+                            lineTo(pts.first().x, h)
+                            close()
+                        }
+
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    routeColor.copy(alpha = 0.28f),
+                                    routeColor.copy(alpha = 0.02f)
+                                ),
+                                startY = 0f,
+                                endY = h
+                            )
                         )
-                        drawCircle(
+
+                        drawPath(
+                            path = strokePath,
                             color = routeColor,
-                            radius = 3.8.dp.toPx(),
-                            center = cursor
+                            style = Stroke(
+                                width = 2.6.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
                         )
+
+                        activeSample?.let { sel ->
+                            val cursor = mapPoint(sel)
+                            drawLine(
+                                color = palette.textPrimary.copy(alpha = 0.35f),
+                                start = Offset(cursor.x, 2f),
+                                end = Offset(cursor.x, h - 2f),
+                                strokeWidth = 1.2.dp.toPx()
+                            )
+                            drawCircle(
+                                color = routeColor.copy(alpha = 0.28f),
+                                radius = 9.dp.toPx(),
+                                center = cursor
+                            )
+                            drawCircle(
+                                color = palette.onAccent,
+                                radius = 5.5.dp.toPx(),
+                                center = cursor
+                            )
+                            drawCircle(
+                                color = routeColor,
+                                radius = 3.8.dp.toPx(),
+                                center = cursor
+                            )
+                        }
                     }
                 }
 
@@ -581,7 +707,7 @@ private fun ElevationProfileCard(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.MusicNote,
+                            imageVector = if (style.isPixel) PixelIcons.MusicNote else Icons.Rounded.MusicNote,
                             contentDescription = null,
                             tint = if (activeSong != null) routeColor else palette.textMuted,
                             modifier = Modifier.size(13.dp)
@@ -613,6 +739,32 @@ private fun ElevationProfileCard(
             }
         }
     }
+
+    if (style.isPixel) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 2.dp, bottom = 2.dp)
+                .pixelSurface(
+                    fillColor = palette.cardSurface,
+                    borderColor = style.inkBorder,
+                    shadowColor = style.hardShadow,
+                    bevelColor = style.bevelHighlight,
+                    pixelUnit = style.pixelUnit,
+                    shadowOffset = 2.dp
+                )
+        ) {
+            cardContent()
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = palette.cardSurface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            cardContent()
+        }
+    }
 }
 
 @Composable
@@ -624,6 +776,7 @@ private fun RideSoundtrackAccordion(
 ) {
     if (musicSegments.isEmpty()) return
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     var expanded by remember { mutableStateOf(false) }
     val sep = stringResource(R.string.notif_part_sep)
 
@@ -631,11 +784,7 @@ private fun RideSoundtrackAccordion(
         musicSegments.map { it.title }.distinct().joinToString(sep)
     }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = palette.cardSurface,
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    val accordionBody: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxWidth()) {
             // 1. Compact Single-Line Summary Trigger
             Row(
@@ -653,15 +802,26 @@ private fun RideSoundtrackAccordion(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(routeColor.copy(alpha = 0.14f)),
+                        .then(
+                            if (style.isPixel) {
+                                Modifier.pixelSurface(
+                                    fillColor = routeColor.copy(alpha = 0.16f),
+                                    borderColor = style.inkBorder,
+                                    pixelUnit = 1.5.dp
+                                )
+                            } else {
+                                Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(routeColor.copy(alpha = 0.14f))
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.MusicNote,
+                        imageVector = if (style.isPixel) PixelIcons.MusicNote else Icons.Rounded.MusicNote,
                         contentDescription = null,
                         tint = routeColor,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(if (style.isPixel) 15.dp else 17.dp)
                     )
                 }
 
@@ -699,7 +859,10 @@ private fun RideSoundtrackAccordion(
                 exit = motoAccordionExit()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = palette.divider)
+                    HorizontalDivider(
+                        thickness = if (style.isPixel) 2.dp else 1.dp,
+                        color = palette.divider
+                    )
 
                     Column(
                         modifier = Modifier
@@ -712,7 +875,7 @@ private fun RideSoundtrackAccordion(
                         musicSegments.forEach { seg ->
                             val isActive = activeSegmentId != null && activeSegmentId == seg.id
                             val rowBg by animateColorAsState(
-                                targetValue = if (isActive) routeColor.copy(alpha = 0.12f) else Color.Transparent,
+                                targetValue = if (isActive) routeColor.copy(alpha = 0.14f) else Color.Transparent,
                                 animationSpec = tween(160),
                                 label = "songRowBg"
                             )
@@ -720,7 +883,7 @@ private fun RideSoundtrackAccordion(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(11.dp))
+                                    .clip(if (style.isPixel) PixelSteppedShape(1.dp) else RoundedCornerShape(11.dp))
                                     .background(rowBg)
                                     .tactileClickable(
                                         pressedScale = 0.98f,
@@ -733,11 +896,11 @@ private fun RideSoundtrackAccordion(
                             ) {
                                 Text(
                                     text = formatClockTime(seg.startedAtMs),
-                                    style = TabularStyle,
-                                    fontSize = 11.5.sp,
+                                    style = motoNumericStyle(),
+                                    fontSize = if (style.isPixel) 10.sp else 11.5.sp,
                                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (isActive) routeColor else palette.textMuted,
-                                    modifier = Modifier.width(36.dp)
+                                    modifier = Modifier.width(if (style.isPixel) 44.dp else 36.dp)
                                 )
 
                                 Column(
@@ -760,7 +923,7 @@ private fun RideSoundtrackAccordion(
                                         if (seg.playCount > 1) {
                                             Box(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(50))
+                                                    .clip(if (style.isPixel) PixelSteppedShape(1.dp) else RoundedCornerShape(50))
                                                     .background(routeColor.copy(alpha = 0.14f))
                                                     .padding(horizontal = 6.dp, vertical = 1.5.dp)
                                             ) {
@@ -795,7 +958,7 @@ private fun RideSoundtrackAccordion(
                                 }
 
                                 Icon(
-                                    imageVector = Icons.Rounded.MyLocation,
+                                    imageVector = if (style.isPixel) PixelIcons.MyLocation else Icons.Rounded.MyLocation,
                                     contentDescription = stringResource(R.string.cd_locate_song_segment),
                                     tint = if (isActive) routeColor else palette.textMuted,
                                     modifier = Modifier.size(15.dp)
@@ -805,6 +968,32 @@ private fun RideSoundtrackAccordion(
                     }
                 }
             }
+        }
+    }
+
+    if (style.isPixel) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 2.dp, bottom = 2.dp)
+                .pixelSurface(
+                    fillColor = palette.cardSurface,
+                    borderColor = style.inkBorder,
+                    shadowColor = style.hardShadow,
+                    bevelColor = style.bevelHighlight,
+                    pixelUnit = style.pixelUnit,
+                    shadowOffset = 2.dp
+                )
+        ) {
+            accordionBody()
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = palette.cardSurface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            accordionBody()
         }
     }
 }

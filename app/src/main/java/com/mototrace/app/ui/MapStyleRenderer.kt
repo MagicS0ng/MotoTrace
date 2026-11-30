@@ -21,7 +21,7 @@ private fun buildInlineRasterStyleJson(
             .put("type", "background")
             .put("paint", JSONObject().put("background-color", definition.backgroundColor))
     )
-    definition.sources.forEach { (id, tiles) ->
+    definition.sources.forEach { (id, tiles, nearestResampling, opacity) ->
         val tArr = JSONArray()
         tiles.forEach { tArr.put(it) }
         srcObj.put(
@@ -32,12 +32,21 @@ private fun buildInlineRasterStyleJson(
                 .put("tileSize", 256)
                 .put("maxzoom", 18)
         )
-        layersArr.put(
-            JSONObject()
-                .put("id", "lyr_$id")
-                .put("type", "raster")
-                .put("source", id)
-        )
+        val layerObj = JSONObject()
+            .put("id", "lyr_$id")
+            .put("type", "raster")
+            .put("source", id)
+        val paintObj = JSONObject()
+        if (nearestResampling) {
+            paintObj.put("raster-resampling", "nearest")
+        }
+        if (opacity < 0.999f) {
+            paintObj.put("raster-opacity", opacity.toDouble())
+        }
+        if (paintObj.length() > 0) {
+            layerObj.put("paint", paintObj)
+        }
+        layersArr.put(layerObj)
     }
     return JSONObject()
         .put("version", 8)

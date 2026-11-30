@@ -5,13 +5,25 @@ import com.mototrace.app.BuildConfig
 object MapStyleColors {
     const val DARK_CANVAS_ARGB = 0xFF141416L
     const val LIGHT_CANVAS_ARGB = 0xFFECEAE4L
+    const val PIXEL_CANVAS_ARGB = 0xFFE9E2CEL
     const val DARK_VECTOR_BG_ARGB = 0xFF16171AL
     const val SATELLITE_BG_ARGB = 0xFF0F1412L
 
     const val DARK_CANVAS_HEX = "#141416"
     const val LIGHT_CANVAS_HEX = "#ECEAE4"
+    const val PIXEL_CANVAS_HEX = "#E9E2CE"
     const val DARK_VECTOR_BG_HEX = "#16171A"
     const val SATELLITE_BG_HEX = "#0F1412"
+
+    const val PIXEL_TILE_QUERY_KEY = "_mt_pixel"
+    const val PIXEL_TILE_QUERY_VALUE = "v2"
+}
+
+internal fun tagPixelTerrainUrl(url: String): String {
+    val token = "${MapStyleColors.PIXEL_TILE_QUERY_KEY}=${MapStyleColors.PIXEL_TILE_QUERY_VALUE}"
+    if (token in url) return url
+    val sep = if ('?' in url) '&' else '?'
+    return "$url$sep$token"
 }
 
 sealed interface MapStyle {
@@ -49,7 +61,12 @@ sealed interface MapStyle {
     }
 }
 
-data class RasterMapSource(val id: String, val tiles: List<String>)
+data class RasterMapSource(
+    val id: String,
+    val tiles: List<String>,
+    val nearestResampling: Boolean = false,
+    val opacity: Float = 1f
+)
 
 enum class BuiltinMapPreset(
     val id: String,
@@ -77,6 +94,11 @@ enum class BuiltinMapPreset(
         id = "sat_hybrid",
         defaultGcj02 = BuildConfig.MAP_SATELLITE_GCJ02,
         visuallyDark = true
+    ),
+    PIXEL_TERRAIN(
+        id = "pixel_terrain",
+        defaultGcj02 = BuildConfig.MAP_SATELLITE_GCJ02,
+        visuallyDark = false
     ),
     VECTOR_POSITRON(
         id = "vector_positron",
@@ -106,6 +128,28 @@ enum class BuiltinMapPreset(
                 add(RasterMapSource("sat", configuredTiles(BuildConfig.MAP_SATELLITE_TILE_URL)))
                 if (BuildConfig.MAP_SATELLITE_LABEL_URL.isNotEmpty()) {
                     add(RasterMapSource("roads", configuredTiles(BuildConfig.MAP_SATELLITE_LABEL_URL)))
+                }
+            }
+        )
+        PIXEL_TERRAIN -> MapStyle.Raster(
+            backgroundColor = MapStyleColors.PIXEL_CANVAS_HEX,
+            sources = buildList {
+                add(
+                    RasterMapSource(
+                        id = "pixel_sat",
+                        tiles = configuredTiles(BuildConfig.MAP_SATELLITE_TILE_URL).map(::tagPixelTerrainUrl),
+                        nearestResampling = true
+                    )
+                )
+                if (BuildConfig.MAP_SATELLITE_LABEL_URL.isNotEmpty()) {
+                    add(
+                        RasterMapSource(
+                            id = "pixel_roads",
+                            tiles = configuredTiles(BuildConfig.MAP_SATELLITE_LABEL_URL),
+                            nearestResampling = false,
+                            opacity = 0.80f
+                        )
+                    )
                 }
             }
         )

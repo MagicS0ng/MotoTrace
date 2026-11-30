@@ -64,9 +64,11 @@ fun PeekSummaryContent(
     onManualStart: () -> Unit,
     onPauseRide: () -> Unit,
     onResumeRide: () -> Unit,
-    onFinishRide: () -> Unit
+    onFinishRide: () -> Unit,
+    replayTitle: String? = null
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val isRecordingOrPaused = runtime.phase == RideStateMachine.Phase.RECORDING ||
         runtime.phase == RideStateMachine.Phase.PAUSED
 
@@ -81,10 +83,23 @@ fun PeekSummaryContent(
             modifier = Modifier
                 .weight(1f)
                 .padding(end = 12.dp)
-                .tactileClickable(pressedScale = 0.98f, haptic = HapticKind.TICK, onClick = onExpandHalf),
+                .tactileClickable(
+                    enabled = replayTitle == null,
+                    pressedScale = 0.98f,
+                    haptic = HapticKind.TICK,
+                    onClick = onExpandHalf
+                ),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (selectedRide != null && !isRecordingOrPaused) {
+            if (replayTitle != null) {
+                val sep = stringResource(R.string.notif_part_sep)
+                val altText = stringResource(R.string.fmt_max_altitude, heroAlt.toInt())
+                HeroMileageSummary(
+                    heroKm = heroKm,
+                    subtitle = "$replayTitle$sep$altText",
+                    compact = true
+                )
+            } else if (selectedRide != null && !isRecordingOrPaused) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -92,8 +107,15 @@ fun PeekSummaryContent(
                     Box(
                         modifier = Modifier
                             .size(8.dp)
-                            .clip(CircleShape)
-                            .background(selectedRideColor ?: palette.accent)
+                            .then(
+                                if (style.isPixel) {
+                                    Modifier.background(selectedRideColor ?: palette.accent)
+                                } else {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(selectedRideColor ?: palette.accent)
+                                }
+                            )
                     )
                     Text(
                         text = selectedRide.title,
@@ -130,8 +152,19 @@ fun PeekSummaryContent(
                 HeroMileageSummary(heroKm = heroKm, compact = true) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(palette.cardSurface)
+                            .then(
+                                if (style.isPixel) {
+                                    Modifier.pixelSurface(
+                                        fillColor = palette.cardSurface,
+                                        borderColor = style.inkBorder,
+                                        pixelUnit = 1.5.dp
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(palette.cardSurface)
+                                }
+                            )
                             .tactileClickable(
                                 haptic = HapticKind.CLICK,
                                 onClick = { onSelectViewportRide(viewportFocusedRide.id) }
@@ -143,8 +176,15 @@ fun PeekSummaryContent(
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
-                                .clip(CircleShape)
-                                .background(viewportFocusedColor ?: palette.accent)
+                                .then(
+                                    if (style.isPixel) {
+                                        Modifier.background(viewportFocusedColor ?: palette.accent)
+                                    } else {
+                                        Modifier
+                                            .clip(CircleShape)
+                                            .background(viewportFocusedColor ?: palette.accent)
+                                    }
+                                )
                         )
                         Text(
                             text = stringResource(R.string.peek_viewport_ride, viewportFocusedRide.title),
@@ -170,13 +210,36 @@ fun PeekSummaryContent(
             }
         }
 
-        ActiveRideActionButtons(
-            phase = runtime.phase,
-            onManualStart = onManualStart,
-            onPauseRide = onPauseRide,
-            onResumeRide = onResumeRide,
-            onFinishRide = onFinishRide
-        )
+        if (replayTitle == null) {
+            ActiveRideActionButtons(
+                phase = runtime.phase,
+                onManualStart = onManualStart,
+                onPauseRide = onPauseRide,
+                onResumeRide = onResumeRide,
+                onFinishRide = onFinishRide
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .padding(end = 2.dp, bottom = 2.dp)
+                    .pixelSurface(
+                        fillColor = palette.cardSurface,
+                        borderColor = style.inkBorder,
+                        shadowColor = style.hardShadow,
+                        pixelUnit = style.pixelUnit,
+                        shadowOffset = 2.dp
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.pixel_easter_egg_player_badge),
+                    style = motoNumericStyle(),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary
+                )
+            }
+        }
     }
 }
 
@@ -210,6 +273,7 @@ fun OverviewSheetContent(
     onDeleteRide: (Long) -> Unit
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val rideListState = rememberLazyListState()
     val isRecordingOrPaused = runtime.phase == RideStateMachine.Phase.RECORDING ||
         runtime.phase == RideStateMachine.Phase.PAUSED
@@ -286,7 +350,12 @@ fun OverviewSheetContent(
                             val ridePhotos = groupedPhotos[ride.id].orEmpty()
                             val ridePts = groupedPoints[ride.id].orEmpty()
                             val rideMusicCount = groupedMusic[ride.id]?.size ?: 0
-                            val rideColor = RideTrackColors.colorForRide(ride.id, palette.isDark)
+                            val rideColor = RideTrackColors.colorForRide(
+                                ride.id,
+                                palette.isDark,
+                                style.isPixel,
+                                style.isMonochromeGame
+                            )
                             TripOverviewCard(
                                 ride = ride,
                                 points = ridePts,
@@ -361,6 +430,7 @@ private fun TripOverviewCard(
     onDelete: () -> Unit
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val haptics = rememberMotoHaptics()
     var menuExpanded by remember { mutableStateOf(false) }
     val sep = stringResource(R.string.notif_part_sep)
@@ -372,14 +442,8 @@ private fun TripOverviewCard(
         if (musicCount > 0) stringResource(R.string.fmt_music_count_compact, musicCount) else null
     ).joinToString(sep)
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (isViewportFocused) palette.cardElevated else palette.cardSurface,
-        border = if (isViewportFocused) BorderStroke(1.5.dp, rideColor.copy(alpha = 0.85f)) else null,
-        modifier = Modifier
-            .fillMaxWidth()
-            .tactileClickable(pressedScale = 0.98f, haptic = HapticKind.CLICK, onClick = onSelect)
-    ) {
+    val cardFill = if (isViewportFocused) palette.cardElevated else palette.cardSurface
+    val cardRow: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -426,10 +490,10 @@ private fun TripOverviewCard(
                 if (photos.isNotEmpty()) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(if (style.isPixel) PixelSteppedShape(1.dp) else RoundedCornerShape(8.dp))
                             .tactileClickable(haptic = HapticKind.CLICK, onClick = onOpenPhotos)
                             .padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy((-7).dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (style.isPixel) 3.dp else (-7).dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         photos.take(2).forEach { ph ->
@@ -439,9 +503,16 @@ private fun TripOverviewCard(
                                 contentScale = ContentScale.Crop,
                                 onError = { onPhotoLoadError(ph) },
                                 modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .border(1.5.dp, palette.cardSurface, RoundedCornerShape(7.dp))
+                                    .size(if (style.isPixel) 24.dp else 26.dp)
+                                    .then(
+                                        if (style.isPixel) {
+                                            Modifier.border(1.5.dp, style.inkBorder)
+                                        } else {
+                                            Modifier
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .border(1.5.dp, palette.cardSurface, RoundedCornerShape(7.dp))
+                                        }
+                                    )
                             )
                         }
                     }
@@ -453,8 +524,8 @@ private fun TripOverviewCard(
                             R.string.fmt_km_short,
                             UiFormatters.formatMetersAsKm(ride.distanceMeters)
                         ),
-                        style = TabularStyle,
-                        fontSize = 15.sp,
+                        style = motoNumericStyle(),
+                        fontSize = if (style.isPixel) 11.5.sp else 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (isViewportFocused) rideColor else palette.textPrimary
                     )
@@ -475,15 +546,15 @@ private fun TripOverviewCard(
                     Box(
                         modifier = Modifier
                             .size(28.dp)
-                            .clip(CircleShape)
+                            .clip(if (style.isPixel) PixelSteppedShape(1.dp) else CircleShape)
                             .tactileClickable(haptic = HapticKind.CLICK) { menuExpanded = true },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
+                            imageVector = if (style.isPixel) PixelIcons.MoreHoriz else Icons.Rounded.MoreHoriz,
                             contentDescription = stringResource(R.string.cd_ride_actions),
                             tint = palette.textSecondary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(if (style.isPixel) 16.dp else 18.dp)
                         )
                     }
 
@@ -503,6 +574,36 @@ private fun TripOverviewCard(
             }
         }
     }
+
+    if (style.isPixel) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 2.dp, bottom = 2.dp)
+                .pixelSurface(
+                    fillColor = cardFill,
+                    borderColor = if (isViewportFocused) rideColor else style.inkBorder,
+                    shadowColor = style.hardShadow,
+                    bevelColor = style.bevelHighlight,
+                    pixelUnit = style.pixelUnit,
+                    shadowOffset = 2.dp
+                )
+                .tactileClickable(pressedScale = 0.98f, haptic = HapticKind.CLICK, onClick = onSelect)
+        ) {
+            cardRow()
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = cardFill,
+            border = if (isViewportFocused) BorderStroke(1.5.dp, rideColor.copy(alpha = 0.85f)) else null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .tactileClickable(pressedScale = 0.98f, haptic = HapticKind.CLICK, onClick = onSelect)
+        ) {
+            cardRow()
+        }
+    }
 }
 
 @Composable
@@ -511,6 +612,7 @@ private fun RouteSilhouetteBadge(
     routeColor: Color
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val normalized = remember(points) {
         if (points.size < 2) emptyList()
         else {
@@ -532,11 +634,38 @@ private fun RouteSilhouetteBadge(
     Box(
         modifier = Modifier
             .size(42.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.sheetSurface),
+            .then(
+                if (style.isPixel) {
+                    Modifier.pixelSurface(
+                        fillColor = palette.sheetSurface,
+                        borderColor = style.inkBorder,
+                        pixelUnit = 1.5.dp
+                    )
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.sheetSurface)
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(26.dp)) {
+            if (style.isPixel) {
+                // Subtle vintage cartography dot grid inside route thumbnail
+                val gridStep = size.width / 4f
+                val dotSize = 1.5.dp.toPx()
+                for (gx in 1..3) {
+                    for (gy in 1..3) {
+                        drawRect(
+                            color = palette.divider,
+                            topLeft = androidx.compose.ui.geometry.Offset(gx * gridStep - dotSize / 2f, gy * gridStep - dotSize / 2f),
+                            size = androidx.compose.ui.geometry.Size(dotSize, dotSize)
+                        )
+                    }
+                }
+            }
+            val cap = if (style.isPixel) StrokeCap.Square else StrokeCap.Round
+            val join = if (style.isPixel) StrokeJoin.Miter else StrokeJoin.Round
             if (normalized.size < 2) {
                 val p = Path().apply {
                     moveTo(size.width * 0.15f, size.height * 0.8f)
@@ -549,7 +678,7 @@ private fun RouteSilhouetteBadge(
                 drawPath(
                     path = p,
                     color = routeColor,
-                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 2.4.dp.toPx(), cap = cap, join = join)
                 )
             } else {
                 val path = Path()
@@ -563,8 +692,8 @@ private fun RouteSilhouetteBadge(
                     color = routeColor,
                     style = Stroke(
                         width = 2.3.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
+                        cap = cap,
+                        join = join
                     )
                 )
             }
@@ -579,11 +708,26 @@ private fun GalleryPhotoTile(
     onClick: () -> Unit
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (style.isPixel) Modifier.padding(end = 2.dp, bottom = 2.dp) else Modifier)
             .height(126.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .then(
+                if (style.isPixel) {
+                    Modifier
+                        .pixelOutline(
+                            borderColor = style.inkBorder,
+                            pixelUnit = style.pixelUnit,
+                            shadowColor = style.hardShadow,
+                            shadowOffset = 2.dp
+                        )
+                        .clip(PixelSteppedShape(style.pixelUnit))
+                } else {
+                    Modifier.clip(RoundedCornerShape(16.dp))
+                }
+            )
             .background(palette.cardSurface)
             .tactileClickable(pressedScale = 0.96f, haptic = HapticKind.CLICK, onClick = onClick)
     ) {
@@ -597,12 +741,18 @@ private fun GalleryPhotoTile(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(if (style.isPixel) 30.dp else 44.dp)
                 .align(Alignment.BottomCenter)
                 .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, MotoOverlayColors.PhotoScrimEnd)
-                    )
+                    if (style.isPixel) {
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0x992B2328), Color(0xD92B2328))
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, MotoOverlayColors.PhotoScrimEnd)
+                        )
+                    }
                 )
         )
         Row(
@@ -615,15 +765,15 @@ private fun GalleryPhotoTile(
         ) {
             Text(
                 text = formatShortDate(photo.takenAtMs),
-                style = TabularStyle,
-                fontSize = 11.sp,
+                style = motoNumericStyle(),
+                fontSize = if (style.isPixel) 9.5.sp else 11.sp,
                 color = MotoOverlayColors.OnMediaPrimary
             )
             photo.altitudeM?.let { alt ->
                 Text(
                     text = stringResource(R.string.fmt_altitude_short, alt.toInt()),
-                    style = TabularStyle,
-                    fontSize = 11.sp,
+                    style = motoNumericStyle(),
+                    fontSize = if (style.isPixel) 9.5.sp else 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = MotoOverlayColors.OnMediaPrimary
                 )

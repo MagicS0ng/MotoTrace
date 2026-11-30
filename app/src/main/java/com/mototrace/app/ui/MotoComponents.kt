@@ -62,41 +62,76 @@ fun MotoSwitch(
     activeColor: Color = MotoTheme.palette.statusReady
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val trackColor by animateColorAsState(
         targetValue = if (checked) activeColor else palette.pillSurface,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = if (style.isPixel) 90 else 180),
         label = "motoSwitchTrack"
     )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 21.dp else 3.dp,
+        targetValue = if (checked) {
+            if (style.isPixel) 22.dp else 21.dp
+        } else {
+            if (style.isPixel) 4.dp else 3.dp
+        },
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
+            stiffness = if (style.isPixel) Spring.StiffnessHigh else Spring.StiffnessMedium
         ),
         label = "motoSwitchThumb"
     )
 
-    Box(
-        modifier = modifier
-            .width(46.dp)
-            .height(28.dp)
-            .clip(RoundedCornerShape(50))
-            .background(trackColor)
-            .tactileClickable(
-                pressedScale = 0.94f,
-                haptic = HapticKind.CLICK,
-                onClick = { onCheckedChange(!checked) }
-            ),
-        contentAlignment = Alignment.CenterStart
-    ) {
+    if (style.isPixel) {
         Box(
-            modifier = Modifier
-                .offset { IntOffset(thumbOffset.roundToPx(), 0) }
-                .size(22.dp)
-                .shadow(2.dp, CircleShape)
-                .clip(CircleShape)
-                .background(palette.onAccent)
-        )
+            modifier = modifier
+                .width(46.dp)
+                .height(26.dp)
+                .pixelSurface(
+                    fillColor = trackColor,
+                    borderColor = style.inkBorder,
+                    pixelUnit = style.pixelUnit
+                )
+                .tactileClickable(
+                    haptic = HapticKind.CLICK,
+                    onClick = { onCheckedChange(!checked) }
+                ),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(thumbOffset.roundToPx(), 0) }
+                    .size(20.dp)
+                    .pixelSurface(
+                        fillColor = palette.cardElevated,
+                        borderColor = style.inkBorder,
+                        bevelColor = style.bevelHighlight,
+                        pixelUnit = 1.5.dp
+                    )
+            )
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .width(46.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(50))
+                .background(trackColor)
+                .tactileClickable(
+                    pressedScale = 0.94f,
+                    haptic = HapticKind.CLICK,
+                    onClick = { onCheckedChange(!checked) }
+                ),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(thumbOffset.roundToPx(), 0) }
+                    .size(22.dp)
+                    .shadow(2.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(palette.onAccent)
+            )
+        }
     }
 }
 
@@ -121,13 +156,33 @@ fun MotoPillButton(
     haptic: HapticKind = HapticKind.CLICK,
     pressedScale: Float = 0.95f
 ) {
-    Box(
-        modifier = modifier
+    val style = MotoTheme.style
+    val baseModifier = if (style.isPixel) {
+        val bevel = pixelBevelFor(containerColor)
+        modifier
+            .padding(end = 2.dp, bottom = 2.dp)
+            .then(if (minHeight != Dp.Unspecified) Modifier.heightIn(min = minHeight) else Modifier)
+            .pixelSurface(
+                fillColor = containerColor,
+                borderColor = style.inkBorder,
+                shadowColor = style.hardShadow,
+                bevelColor = bevel,
+                pixelUnit = style.pixelUnit,
+                shadowOffset = 2.dp
+            )
+            .tactileClickable(pressedScale = pressedScale, haptic = haptic, onClick = onClick)
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding)
+    } else {
+        modifier
             .then(if (minHeight != Dp.Unspecified) Modifier.heightIn(min = minHeight) else Modifier)
             .clip(RoundedCornerShape(50))
             .background(containerColor)
             .tactileClickable(pressedScale = pressedScale, haptic = haptic, onClick = onClick)
-            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding)
+    }
+
+    Box(
+        modifier = baseModifier,
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -169,22 +224,36 @@ fun MotoSegmentedControl(
 ) {
     if (labels.isEmpty()) return
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val safeIndex = selectedIndex.coerceIn(0, labels.lastIndex)
+    val labelFontSize = if (labels.size >= 4) 12.sp else 13.sp
 
-    BoxWithConstraints(
-        modifier = modifier
+    val containerModifier = if (style.isPixel) {
+        modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .pixelSurface(
+                fillColor = containerColor,
+                borderColor = style.inkBorder,
+                pixelUnit = style.pixelUnit
+            )
+            .padding(4.dp)
+    } else {
+        modifier
             .fillMaxWidth()
             .height(40.dp)
             .clip(RoundedCornerShape(50))
             .background(containerColor)
             .padding(4.dp)
-    ) {
+    }
+
+    BoxWithConstraints(modifier = containerModifier) {
         val segmentWidth = maxWidth / labels.size
         val indicatorOffset by animateDpAsState(
             targetValue = segmentWidth * safeIndex,
             animationSpec = spring(
-                dampingRatio = 0.80f,
-                stiffness = Spring.StiffnessMedium
+                dampingRatio = if (style.isPixel) Spring.DampingRatioNoBouncy else 0.80f,
+                stiffness = if (style.isPixel) Spring.StiffnessHigh else Spring.StiffnessMedium
             ),
             label = "motoSegmentedSlide"
         )
@@ -194,8 +263,20 @@ fun MotoSegmentedControl(
                 .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
                 .width(segmentWidth)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(50))
-                .background(indicatorColor)
+                .then(
+                    if (style.isPixel) {
+                        Modifier.pixelSurface(
+                            fillColor = indicatorColor,
+                            borderColor = style.inkBorder,
+                            bevelColor = style.bevelHighlight,
+                            pixelUnit = 1.5.dp
+                        )
+                    } else {
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(indicatorColor)
+                    }
+                )
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -214,7 +295,7 @@ fun MotoSegmentedControl(
                     Text(
                         text = label,
                         style = if (useTabularNumerals) TabularStyle else TextStyle.Default,
-                        fontSize = 13.sp,
+                        fontSize = labelFontSize,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (selected) palette.textPrimary else palette.textSecondary,
                         maxLines = 1,
@@ -234,20 +315,37 @@ fun GlassCircleButton(
     modifier: Modifier = Modifier
 ) {
     val palette = MotoTheme.palette
-    Box(
-        modifier = modifier
+    val style = MotoTheme.style
+    val boxMod = if (style.isPixel) {
+        modifier
+            .padding(end = 2.dp, bottom = 2.dp)
+            .size(38.dp)
+            .pixelSurface(
+                fillColor = palette.hudGlass,
+                borderColor = style.inkBorder,
+                shadowColor = style.inkBorder.copy(alpha = 0.35f),
+                bevelColor = style.bevelHighlight,
+                pixelUnit = style.pixelUnit,
+                shadowOffset = 2.dp
+            )
+            .tactileClickable(haptic = HapticKind.CLICK, onClick = onClick)
+    } else {
+        modifier
             .size(38.dp)
             .shadow(8.dp, CircleShape)
             .clip(CircleShape)
             .background(palette.hudGlass)
-            .tactileClickable(haptic = HapticKind.CLICK, onClick = onClick),
+            .tactileClickable(haptic = HapticKind.CLICK, onClick = onClick)
+    }
+    Box(
+        modifier = boxMod,
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = palette.textPrimary,
-            modifier = Modifier.size(19.dp)
+            modifier = Modifier.size(if (style.isPixel) 18.dp else 19.dp)
         )
     }
 }
@@ -260,22 +358,32 @@ fun MotoExpandableChevron(
     tint: Color = MotoTheme.palette.textSecondary,
     size: Dp = 20.dp
 ) {
-    val rotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "motoChevronRotation"
-    )
-    Icon(
-        imageVector = Icons.Rounded.KeyboardArrowDown,
-        contentDescription = contentDescription,
-        tint = tint,
-        modifier = modifier
-            .size(size)
-            .graphicsLayer { rotationZ = rotation }
-    )
+    val style = MotoTheme.style
+    if (style.isPixel) {
+        Icon(
+            imageVector = if (expanded) PixelIcons.ChevronUp else PixelIcons.ChevronDown,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier.size((size - 4.dp).coerceAtLeast(14.dp))
+        )
+    } else {
+        val rotation by animateFloatAsState(
+            targetValue = if (expanded) 180f else 0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "motoChevronRotation"
+        )
+        Icon(
+            imageVector = Icons.Rounded.KeyboardArrowDown,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier
+                .size(size)
+                .graphicsLayer { rotationZ = rotation }
+        )
+    }
 }
 
 fun motoAccordionEnter(): EnterTransition =
@@ -376,12 +484,24 @@ fun MotoTextField(
                 color = palette.textSecondary
             )
         }
+        val style = MotoTheme.style
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(containerColor)
-                .border(1.dp, palette.divider, RoundedCornerShape(14.dp))
+                .then(
+                    if (style.isPixel) {
+                        Modifier.pixelSurface(
+                            fillColor = containerColor,
+                            borderColor = style.inkBorder,
+                            pixelUnit = style.pixelUnit
+                        )
+                    } else {
+                        Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(containerColor)
+                            .border(1.dp, palette.divider, RoundedCornerShape(14.dp))
+                    }
+                )
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             if (value.isEmpty() && placeholder.isNotEmpty()) {
@@ -422,19 +542,12 @@ fun MotoModalDialog(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = palette.sheetSurface,
-            shadowElevation = 24.dp,
-            border = BorderStroke(1.dp, palette.divider),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 28.dp)
-        ) {
+        val innerContent: @Composable () -> Unit = {
             Column(
                 modifier = Modifier.padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -478,6 +591,37 @@ fun MotoModalDialog(
                 }
             }
         }
+
+        if (style.isPixel) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp)
+                    .padding(end = 4.dp, bottom = 4.dp)
+                    .pixelSurface(
+                        fillColor = palette.sheetSurface,
+                        borderColor = style.inkBorder,
+                        shadowColor = style.inkBorder.copy(alpha = 0.45f),
+                        bevelColor = style.bevelHighlight,
+                        pixelUnit = style.pixelUnit,
+                        shadowOffset = 4.dp
+                    )
+            ) {
+                innerContent()
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = palette.sheetSurface,
+                shadowElevation = 24.dp,
+                border = BorderStroke(1.dp, palette.divider),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp)
+            ) {
+                innerContent()
+            }
+        }
     }
 }
 
@@ -500,15 +644,19 @@ fun MotoPopupMenu(
     entries: List<MotoMenuEntry>
 ) {
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         offset = DpOffset(0.dp, 6.dp),
-        shape = RoundedCornerShape(18.dp),
+        shape = if (style.isPixel) PixelSteppedShape(style.pixelUnit) else RoundedCornerShape(18.dp),
         containerColor = palette.cardElevated,
         tonalElevation = 0.dp,
-        shadowElevation = 14.dp,
-        border = BorderStroke(1.dp, palette.divider),
+        shadowElevation = if (style.isPixel) 0.dp else 14.dp,
+        border = BorderStroke(
+            width = if (style.isPixel) style.pixelUnit else 1.dp,
+            color = if (style.isPixel) style.inkBorder else palette.divider
+        ),
         modifier = Modifier.widthIn(min = 188.dp)
     ) {
         Column(modifier = Modifier.padding(vertical = 4.dp, horizontal = 6.dp)) {
@@ -524,7 +672,7 @@ fun MotoPopupMenu(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(if (style.isPixel) PixelSteppedShape(1.dp) else RoundedCornerShape(12.dp))
                         .tactileClickable(
                             pressedScale = 0.98f,
                             haptic = if (entry.isDestructive) HapticKind.HEAVY else HapticKind.CLICK,

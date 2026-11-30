@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -53,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mototrace.app.compat.LiveNotificationHelper
 import com.mototrace.app.compat.PermissionCompatHelper
+import com.mototrace.app.data.AppThemeMode
 import com.mototrace.app.data.db.RideEntity
 import com.mototrace.app.data.db.RidePhotoEntity
 import com.mototrace.app.domain.ElevationProfileInterpolator
@@ -60,8 +62,11 @@ import com.mototrace.app.domain.ElevationSample
 import com.mototrace.app.domain.RideStateMachine
 import com.mototrace.app.service.PassiveTrackingService
 import com.mototrace.app.ui.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -113,10 +118,14 @@ class MainActivity : ComponentActivity() {
             val tileConfig by vm.tileConfig.collectAsStateWithLifecycle()
             val openTick by liveNotifOpenTick.collectAsStateWithLifecycle()
             var isLightboxOpen by remember { mutableStateOf(false) }
+            var isMonochromeEasterEgg by remember { mutableStateOf(false) }
 
-            MotoTraceTheme(themeMode = tileConfig.themeMode) {
+            MotoTraceTheme(
+                themeMode = tileConfig.themeMode,
+                isMonochromeGame = isMonochromeEasterEgg
+            ) {
                 val palette = MotoTheme.palette
-                val mapDark = tileConfig.isMapVisuallyDark(palette.isDark)
+                val mapDark = !isMonochromeEasterEgg && tileConfig.isMapVisuallyDark(palette.isDark)
 
                 SideEffect {
                     enableEdgeToEdge(
@@ -128,7 +137,7 @@ class MainActivity : ComponentActivity() {
                                 android.graphics.Color.TRANSPARENT
                             )
                         },
-                        navigationBarStyle = if (isLightboxOpen || palette.isDark) {
+                        navigationBarStyle = if (isLightboxOpen || (!isMonochromeEasterEgg && palette.isDark)) {
                             SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                         } else {
                             SystemBarStyle.light(
@@ -142,6 +151,8 @@ class MainActivity : ComponentActivity() {
                 MotoTraceSpatialScreen(
                     vm = vm,
                     liveNotifOpenSignal = openTick,
+                    isMonochromeEasterEgg = isMonochromeEasterEgg,
+                    onMonochromeEasterEggChange = { isMonochromeEasterEgg = it },
                     onLightboxVisibilityChange = { isLightboxOpen = it }
                 )
             }
@@ -166,14 +177,18 @@ class MainActivity : ComponentActivity() {
 private fun MotoTraceSpatialScreen(
     vm: MainViewModel,
     liveNotifOpenSignal: Int,
+    isMonochromeEasterEgg: Boolean,
+    onMonochromeEasterEggChange: (Boolean) -> Unit,
     onLightboxVisibilityChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val haptics = rememberMotoHaptics()
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val chiptunePlayer = remember { ChiptuneSoundPlayer() }
 
     val runtime by vm.runtimeState.collectAsStateWithLifecycle()
     val tileConfig by vm.tileConfig.collectAsStateWithLifecycle()
@@ -198,6 +213,17 @@ private fun MotoTraceSpatialScreen(
     var panSettleScrollTick by remember { mutableIntStateOf(0) }
     var fitTrigger by remember { mutableIntStateOf(1) }
     var detent by remember { mutableStateOf(SheetDetent.HALF) }
+    var lastViewportCenter by remember {
+        mutableStateOf(MapViewportPolicy.resolveFallbackCenter(TimeZone.getDefault().rawOffset))
+    }
+    var activeReplayFrame by remember { mutableStateOf<RouteReplayFrame?>(null) }
+    var bootFlashFraction by remember { mutableFloatStateOf(0f) }
+    var easterEggJob by remember { mutableStateOf<Job?>(null) }
+
+    fun stopPixelEasterEgg() {
+        easterEggJob?.cancel()
+        easterEggJob = null
+    }
 
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -267,14 +293,31 @@ private fun MotoTraceSpatialScreen(
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                permSnapshot = PermissionCompatHelper.inspect(context)
-                clearFailedMapPhotoThumbnails()
-                vm.reconcilePhotosWithGallery()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    permSnapshot = PermissionCompatHelper.inspect(context)
+                    clearFailedMapPhotoThumbnails()
+                    vm.reconcilePhotosWithGallery()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    stopPixelEasterEgg()
+                    chiptunePlayer.stopAll()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(obs)
+            stopPixelEasterEgg()
+            chiptunePlayer.stopAll()
+        }
+    }
+
+    LaunchedEffect(tileConfig.themeMode) {
+        if (tileConfig.themeMode != AppThemeMode.PIXEL && isMonochromeEasterEgg) {
+            stopPixelEasterEgg()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -302,9 +345,13 @@ private fun MotoTraceSpatialScreen(
 
     BackHandler(
         enabled = !isLightboxVisible &&
-            (selectedRideId != null || statusIslandExpanded || detent == SheetDetent.FULL)
+            (isMonochromeEasterEgg || selectedRideId != null || statusIslandExpanded || detent == SheetDetent.FULL)
     ) {
         when {
+            isMonochromeEasterEgg -> {
+                haptics.tick()
+                stopPixelEasterEgg()
+            }
             statusIslandExpanded -> statusIslandExpanded = false
             selectedRideId != null -> {
                 haptics.tick()
@@ -371,6 +418,81 @@ private fun MotoTraceSpatialScreen(
         animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
         label = "rollingAlt"
     )
+    val displayHeroKm = activeReplayFrame?.currentDistanceKm ?: animatedHeroKm
+    val displayHeroAlt = activeReplayFrame?.currentMaxAltitudeM ?: animatedHeroAlt
+
+    fun triggerPixelEasterEgg() {
+        if (easterEggJob?.isActive == true) return
+        showSettings = false
+        statusIslandExpanded = false
+        clearScrubState()
+        focusTarget = null
+
+        val savedDetent = detent
+        val demoTitle = context.getString(R.string.pixel_easter_egg_demo_title)
+        val plan = RouteReplayBuilder.buildPlan(
+            rides = rides,
+            groupedPoints = groupedPoints,
+            selectedRideId = selectedRideId,
+            viewportFocusedRideId = viewportFocusedRideId,
+            fallbackCenterWgs84 = liveLocation ?: lastViewportCenter,
+            demoCircuitTitle = demoTitle
+        )
+
+        easterEggJob = scope.launch {
+            try {
+                detent = SheetDetent.PEEK
+                onMonochromeEasterEggChange(true)
+                activeReplayFrame = plan.frameAt(0f)
+                bootFlashFraction = 1f
+
+                chiptunePlayer.playEasterEggSoundtrack(
+                    bootMs = PixelEasterEggSpec.BOOT_DURATION_MS,
+                    growthMs = PixelEasterEggSpec.GROWTH_DURATION_MS,
+                    fanfareMs = PixelEasterEggSpec.FANFARE_HOLD_MS
+                )
+
+                val flashAnim = Animatable(1f)
+                launch {
+                    flashAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                    ) {
+                        bootFlashFraction = value
+                    }
+                }
+                delay(PixelEasterEggSpec.BOOT_DURATION_MS.toLong())
+
+                val growthAnim = Animatable(0f)
+                var lastStepBucket = 0
+                growthAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = PixelEasterEggSpec.GROWTH_DURATION_MS,
+                        easing = LinearEasing
+                    )
+                ) {
+                    activeReplayFrame = plan.frameAt(value)
+                    val bucket = (value * 10f).toInt()
+                    if (bucket > lastStepBucket && bucket < 10) {
+                        lastStepBucket = bucket
+                        haptics.tick()
+                    }
+                }
+
+                activeReplayFrame = plan.frameAt(1f)
+                haptics.confirm()
+                delay(PixelEasterEggSpec.FANFARE_HOLD_MS.toLong())
+            } finally {
+                chiptunePlayer.stopAll()
+                bootFlashFraction = 0f
+                activeReplayFrame = null
+                onMonochromeEasterEggChange(false)
+                detent = savedDetent
+                easterEggJob = null
+            }
+        }
+    }
 
     // iOS-style spatial pushback when Settings modal opens; DampingRatioNoBouncy + coerceAtLeast(0.dp)
     // ensures RoundedCornerShape never receives negative corner radii from spring overshoot.
@@ -439,6 +561,9 @@ private fun MotoTraceSpatialScreen(
             val bottomOverlayPaddingPx = (containerHeightPx - sheetY.value)
                 .coerceIn(0f, containerHeightPx * SheetMetrics.MaxBottomOverlayRatio)
                 .roundToInt()
+            val peekBottomPaddingPx = (containerHeightPx - yPeek)
+                .coerceIn(0f, containerHeightPx * SheetMetrics.MaxBottomOverlayRatio)
+                .roundToInt()
 
             // 1. Edge-to-Edge MapLibre GL Vector Base Map with Live Pan <-> Track Sync
             MotoMapView(
@@ -452,6 +577,10 @@ private fun MotoTraceSpatialScreen(
                 showPhotos = showPhotosOnMap,
                 tileConfig = tileConfig,
                 isDarkTheme = palette.isDark,
+                isPixelTheme = style.isPixel,
+                isMonochromeGame = isMonochromeEasterEgg,
+                routeReplayFrame = activeReplayFrame,
+                replayBottomPaddingPx = peekBottomPaddingPx,
                 topOverlayPaddingPx = topOverlayPaddingPx,
                 bottomOverlayPaddingPx = bottomOverlayPaddingPx,
                 focusTarget = focusTarget,
@@ -462,6 +591,7 @@ private fun MotoTraceSpatialScreen(
                     openLightbox(items, 0)
                 },
                 onUserPanCenterChanged = { lat, lon, zoom ->
+                    lastViewportCenter = lat to lon
                     if (statusIslandExpanded) statusIslandExpanded = false
                     if (focusTarget != null) focusTarget = null
                     if (selectedRideId != null) {
@@ -504,6 +634,7 @@ private fun MotoTraceSpatialScreen(
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
+                onViewportCenterSnapshot = { lat, lon -> lastViewportCenter = lat to lon },
                 onPhotoLoadError = { vm.onPhotoLoadError(it) }
             )
 
@@ -535,76 +666,94 @@ private fun MotoTraceSpatialScreen(
             }
 
             // 2. Top Floating HUD: Expandable Dynamic Status Island + Tonal Map/Settings Buttons
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                ExpandableStatusCapsule(
-                    runtime = runtime,
-                    permSnapshot = permSnapshot,
-                    expanded = statusIslandExpanded,
-                    onToggleExpand = { statusIslandExpanded = !statusIslandExpanded },
-                    onRequestPermissions = {
-                        permLauncher.launch(PermissionCompatHelper.requiredPermissionsForCurrentSdk())
+            // (Switches to the monochrome handheld cartridge replay bar while the 8-bit Easter egg runs)
+            val replaySnapshot = activeReplayFrame
+            if (replaySnapshot != null) {
+                HandheldReplayHudBar(
+                    frame = replaySnapshot,
+                    statusLabel = stringResource(R.string.pixel_easter_egg_hud_tag),
+                    onCancel = {
+                        haptics.tick()
+                        stopPixelEasterEgg()
                     },
-                    onToggleAutoStandby = {
-                        permSnapshot = PermissionCompatHelper.inspect(context)
-                        if (runtime.isServiceRunning) {
-                            PassiveTrackingService.stopService(context)
-                        } else if (!permSnapshot.canTrackPassively) {
-                            permLauncher.launch(PermissionCompatHelper.requiredPermissionsForCurrentSdk())
-                        } else {
-                            PassiveTrackingService.startListening(context, forceStartRide = false)
-                        }
-                        statusIslandExpanded = false
-                    },
-                    onManualStart = { launchManualRideStart(collapseIsland = true) },
-                    onPauseRide = {
-                        PassiveTrackingService.pauseCurrentRide(context)
-                        statusIslandExpanded = false
-                    },
-                    onResumeRide = {
-                        PassiveTrackingService.resumeCurrentRide(context)
-                        statusIslandExpanded = false
-                    },
-                    onFinishRide = {
-                        PassiveTrackingService.finishCurrentRide(context)
-                        statusIslandExpanded = false
-                    },
-                    modifier = Modifier.weight(1f, fill = false)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 )
-
-                Spacer(Modifier.width(10.dp))
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassCircleButton(
-                        icon = Icons.Rounded.Layers,
-                        contentDescription = stringResource(R.string.cd_switch_map_style),
-                        onClick = {
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    ExpandableStatusCapsule(
+                        runtime = runtime,
+                        permSnapshot = permSnapshot,
+                        expanded = statusIslandExpanded,
+                        onToggleExpand = { statusIslandExpanded = !statusIslandExpanded },
+                        onRequestPermissions = {
+                            permLauncher.launch(PermissionCompatHelper.requiredPermissionsForCurrentSdk())
+                        },
+                        onToggleAutoStandby = {
+                            permSnapshot = PermissionCompatHelper.inspect(context)
+                            if (runtime.isServiceRunning) {
+                                PassiveTrackingService.stopService(context)
+                            } else if (!permSnapshot.canTrackPassively) {
+                                permLauncher.launch(PermissionCompatHelper.requiredPermissionsForCurrentSdk())
+                            } else {
+                                PassiveTrackingService.startListening(context, forceStartRide = false)
+                            }
                             statusIslandExpanded = false
-                            val next = tileConfig.nextQuickStyle()
-                            vm.updateMapConfig(next)
-                            val presetTitle = context.getString(next.activePreset.shortTitleRes)
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.toast_map_style_changed, presetTitle),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    )
-                    GlassCircleButton(
-                        icon = Icons.Rounded.Tune,
-                        contentDescription = stringResource(R.string.cd_open_settings),
-                        onClick = {
+                        },
+                        onManualStart = { launchManualRideStart(collapseIsland = true) },
+                        onPauseRide = {
+                            PassiveTrackingService.pauseCurrentRide(context)
                             statusIslandExpanded = false
-                            showSettings = true
-                        }
+                        },
+                        onResumeRide = {
+                            PassiveTrackingService.resumeCurrentRide(context)
+                            statusIslandExpanded = false
+                        },
+                        onFinishRide = {
+                            PassiveTrackingService.finishCurrentRide(context)
+                            statusIslandExpanded = false
+                        },
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+
+                    Spacer(Modifier.width(10.dp))
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassCircleButton(
+                            icon = if (style.isPixel) PixelIcons.Layers else Icons.Rounded.Layers,
+                            contentDescription = stringResource(R.string.cd_switch_map_style),
+                            onClick = {
+                                statusIslandExpanded = false
+                                val next = tileConfig.nextQuickStyle()
+                                vm.updateMapConfig(next)
+                                val presetTitle = context.getString(next.activePreset.shortTitleRes)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.toast_map_style_changed, presetTitle),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                        GlassCircleButton(
+                            icon = if (style.isPixel) PixelIcons.Tune else Icons.Rounded.Tune,
+                            contentDescription = stringResource(R.string.cd_open_settings),
+                            onClick = {
+                                statusIslandExpanded = false
+                                showSettings = true
+                            }
+                        )
+                    }
                 }
             }
 
@@ -612,7 +761,7 @@ private fun MotoTraceSpatialScreen(
             val pillHeightPx = with(density) { SheetMetrics.ControlPillHeight.toPx() }
             val pillGapPx = with(density) { SheetMetrics.ControlPillGap.toPx() }
             val pillFade = ((sheetY.value - yFull) / (yHalf - yFull).coerceAtLeast(1f)).coerceIn(0f, 1f)
-            if (pillFade > SheetMetrics.PillVisibleAlphaFloor) {
+            if (pillFade > SheetMetrics.PillVisibleAlphaFloor && activeReplayFrame == null) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -627,12 +776,30 @@ private fun MotoTraceSpatialScreen(
                         }
                         .graphicsLayer {
                             alpha = pillFade
-                            scaleX = 0.92f + 0.08f * pillFade
-                            scaleY = 0.92f + 0.08f * pillFade
+                            if (!style.isPixel) {
+                                scaleX = 0.92f + 0.08f * pillFade
+                                scaleY = 0.92f + 0.08f * pillFade
+                            }
                         }
-                        .shadow(10.dp, RoundedCornerShape(22.dp))
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(palette.hudGlass)
+                        .then(
+                            if (style.isPixel) {
+                                Modifier
+                                    .padding(end = 2.dp, bottom = 2.dp)
+                                    .pixelSurface(
+                                        fillColor = palette.hudGlass,
+                                        borderColor = style.inkBorder,
+                                        shadowColor = style.inkBorder.copy(alpha = 0.35f),
+                                        bevelColor = style.bevelHighlight,
+                                        pixelUnit = style.pixelUnit,
+                                        shadowOffset = 2.dp
+                                    )
+                            } else {
+                                Modifier
+                                    .shadow(10.dp, RoundedCornerShape(22.dp))
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(palette.hudGlass)
+                            }
+                        )
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
@@ -648,14 +815,15 @@ private fun MotoTraceSpatialScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CenterFocusStrong,
+                                imageVector = if (style.isPixel) PixelIcons.CenterFocus else Icons.Rounded.CenterFocusStrong,
                                 contentDescription = stringResource(R.string.cd_center_route),
                                 tint = palette.textPrimary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(if (style.isPixel) 19.dp else 20.dp)
                             )
                         }
                         HorizontalDivider(
-                            modifier = Modifier.width(22.dp),
+                            modifier = Modifier.width(if (style.isPixel) 26.dp else 22.dp),
+                            thickness = if (style.isPixel) 2.dp else 1.dp,
                             color = palette.divider
                         )
                         Box(
@@ -667,10 +835,10 @@ private fun MotoTraceSpatialScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.PhotoCamera,
+                                imageVector = if (style.isPixel) PixelIcons.Camera else Icons.Rounded.PhotoCamera,
                                 contentDescription = stringResource(R.string.cd_toggle_map_photos),
                                 tint = if (showPhotosOnMap) palette.accent else palette.textMuted,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(if (style.isPixel) 18.dp else 19.dp)
                             )
                         }
                     }
@@ -684,13 +852,30 @@ private fun MotoTraceSpatialScreen(
             val isCompactPeek = sheetY.value > (yHalf + yPeek) * SheetMetrics.CompactPeekThresholdRatio
 
             Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                shape = if (style.isPixel) {
+                    PixelSteppedShape(step = 3.dp, topOnly = true)
+                } else {
+                    RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                },
                 color = palette.sheetSurface,
-                shadowElevation = 20.dp,
+                shadowElevation = if (style.isPixel) 0.dp else 20.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(currentSheetHeightDp)
                     .offset { IntOffset(0, sheetY.value.roundToInt()) }
+                    .then(
+                        if (style.isPixel) {
+                            Modifier.pixelSurface(
+                                fillColor = palette.sheetSurface,
+                                borderColor = style.inkBorder,
+                                bevelColor = style.bevelHighlight,
+                                pixelUnit = 3.dp,
+                                topOnly = true
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 Column(
                     modifier = Modifier
@@ -769,13 +954,28 @@ private fun MotoTraceSpatialScreen(
                             .padding(top = 12.dp, bottom = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(38.dp)
-                                .height(4.5.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(palette.dragHandle)
-                        )
+                        if (style.isPixel) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                repeat(3) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(5.dp)
+                                            .background(palette.dragHandle)
+                                    )
+                                }
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .width(38.dp)
+                                    .height(4.5.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.dragHandle)
+                            )
+                        }
                     }
 
                     // Adaptive Sheet Body
@@ -798,21 +998,32 @@ private fun MotoTraceSpatialScreen(
                                     ridesCount = rides.size,
                                     selectedRide = selectedRide,
                                     selectedRideColor = selectedRide?.let {
-                                        RideTrackColors.colorForRide(it.id, palette.isDark)
+                                        RideTrackColors.colorForRide(
+                                            it.id,
+                                            palette.isDark,
+                                            style.isPixel,
+                                            style.isMonochromeGame
+                                        )
                                     },
-                                    viewportFocusedRide = viewportFocusedRide,
+                                    viewportFocusedRide = if (isMonochromeEasterEgg) null else viewportFocusedRide,
                                     viewportFocusedColor = viewportFocusedRide?.let {
-                                        RideTrackColors.colorForRide(it.id, palette.isDark)
+                                        RideTrackColors.colorForRide(
+                                            it.id,
+                                            palette.isDark,
+                                            style.isPixel,
+                                            style.isMonochromeGame
+                                        )
                                     },
-                                    heroKm = animatedHeroKm,
-                                    heroAlt = animatedHeroAlt,
+                                    heroKm = displayHeroKm,
+                                    heroAlt = displayHeroAlt,
                                     onClearSelectedRide = { selectRideAndFocus(null) },
                                     onSelectViewportRide = { id -> selectRideAndFocus(id) },
-                                    onExpandHalf = { detent = SheetDetent.HALF },
+                                    onExpandHalf = { if (!isMonochromeEasterEgg) detent = SheetDetent.HALF },
                                     onManualStart = { launchManualRideStart() },
                                     onPauseRide = { PassiveTrackingService.pauseCurrentRide(context) },
                                     onResumeRide = { PassiveTrackingService.resumeCurrentRide(context) },
-                                    onFinishRide = { PassiveTrackingService.finishCurrentRide(context) }
+                                    onFinishRide = { PassiveTrackingService.finishCurrentRide(context) },
+                                    replayTitle = activeReplayFrame?.title
                                 )
                             }
 
@@ -874,8 +1085,8 @@ private fun MotoTraceSpatialScreen(
                                     groupedMusic = groupedMusic,
                                     viewportFocusedRideId = viewportFocusedRideId,
                                     panSettleScrollTick = panSettleScrollTick,
-                                    heroKm = animatedHeroKm,
-                                    heroAlt = animatedHeroAlt,
+                                    heroKm = displayHeroKm,
+                                    heroAlt = displayHeroAlt,
                                     activeTab = activeTab,
                                     onSelectTab = { activeTab = it },
                                     onSelectRide = { id -> selectRideAndFocus(id) },
@@ -903,6 +1114,13 @@ private fun MotoTraceSpatialScreen(
                         }
                     }
                 }
+            }
+
+            if (isMonochromeEasterEgg) {
+                MonochromeHandheldScreenOverlay(
+                    bootFlashFraction = bootFlashFraction,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
 
@@ -932,7 +1150,10 @@ private fun MotoTraceSpatialScreen(
         SettingsSheet(
             currentConfig = tileConfig,
             onSaveConfig = { vm.updateMapConfig(it) },
-            onDismiss = { showSettings = false }
+            onDismiss = { showSettings = false },
+            isEasterEggRunning = isMonochromeEasterEgg,
+            onPixelComboStep = { step -> chiptunePlayer.playTapBlip(step) },
+            onTriggerPixelEasterEgg = { triggerPixelEasterEgg() }
         )
     }
 

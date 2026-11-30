@@ -30,10 +30,15 @@
     <string name="theme_mode_system">跟随系统</string>
     <string name="theme_mode_light">浅色</string>
     <string name="theme_mode_dark">深色</string>
+    <string name="theme_mode_pixel">像素</string>
+    <string name="pixel_easter_egg_hud_tag">8-BIT</string>
+    <string name="pixel_easter_egg_player_badge">1P PLAY</string>
+    <string name="pixel_easter_egg_demo_title">像素示范赛道</string>
     <string name="map_preset_auto">跟随外观</string>
     <string name="map_preset_dark">暗夜矢量</string>
     <string name="map_preset_liberty">立体地形</string>
     <string name="map_preset_satellite">高清卫星</string>
+    <string name="map_preset_pixel_terrain">像素地貌</string>
     <string name="map_preset_positron">极简浅色</string>
     <string name="map_preset_road">国内详图</string>
     <string name="map_preset_custom">自定义源</string>

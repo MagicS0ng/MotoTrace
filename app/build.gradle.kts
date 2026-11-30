@@ -28,7 +28,7 @@ mapValues.keys.filter { it.endsWith("_GCJ02") }.forEach { name ->
     require(mapValues.getValue(name) in setOf("true", "false")) { "$name must be true or false" }
 }
 require(mapValues.getValue("MAP_DEFAULT_PRESET") in setOf(
-    "vector_auto", "vector_dark", "vector_liberty", "sat_hybrid", "vector_positron", "cn_amap_hd"
+    "vector_auto", "vector_dark", "vector_liberty", "sat_hybrid", "pixel_terrain", "vector_positron", "cn_amap_hd"
 )) { "MAP_DEFAULT_PRESET must name a built-in map preset" }
 val mapSubdomains = mapValues.getValue("MAP_TILE_SUBDOMAINS").split(',').map { it.trim() }
 require(mapSubdomains.all { it.matches(Regex("[A-Za-z0-9-]+")) }) {

@@ -3,8 +3,11 @@ package com.mototrace.app
 import com.mototrace.app.data.AppThemeMode
 import com.mototrace.app.data.BuiltinMapPreset
 import com.mototrace.app.data.MapStyle
+import com.mototrace.app.data.MapStyleColors
 import com.mototrace.app.data.MapTileConfig
 import com.mototrace.app.data.RasterMapSource
+import com.mototrace.app.ui.PixelCartographyPalette
+import com.mototrace.app.ui.PixelTileProcessor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -49,13 +52,22 @@ class MapStyleTest {
 
     @Test
     fun `saved preset IDs select their configured coordinate system`() {
-        val ids = listOf("vector_auto", "vector_dark", "vector_liberty", "sat_hybrid", "vector_positron", "cn_amap_hd", "custom")
+        val ids = listOf(
+            "vector_auto",
+            "vector_dark",
+            "vector_liberty",
+            "sat_hybrid",
+            "pixel_terrain",
+            "vector_positron",
+            "cn_amap_hd",
+            "custom"
+        )
         assertEquals(ids, BuiltinMapPreset.entries.map { it.id })
         ids.forEach { id ->
             val config = MapTileConfig(presetId = id)
             assertEquals(id, config.activePreset.id)
             val expectedGcj02 = when (id) {
-                "sat_hybrid" -> BuildConfig.MAP_SATELLITE_GCJ02
+                "sat_hybrid", "pixel_terrain" -> BuildConfig.MAP_SATELLITE_GCJ02
                 "cn_amap_hd" -> BuildConfig.MAP_ROAD_GCJ02
                 else -> BuildConfig.MAP_VECTOR_GCJ02
             }
@@ -63,6 +75,7 @@ class MapStyleTest {
         }
         assertEquals(BuiltinMapPreset.CN_AUTO, BuiltinMapPreset.fromId("unknown"))
         assertEquals(BuiltinMapPreset.CN_AUTO, BuiltinMapPreset.fromId(null))
+        assertEquals(AppThemeMode.PIXEL, AppThemeMode.fromId("pixel"))
     }
 
     @Test
@@ -180,8 +193,70 @@ class MapStyleTest {
             assertEquals(expected, config.presetId)
             assertEquals(initial, config.copy(presetId = initial.presetId, useGcj02Offset = initial.useGcj02Offset))
         }
-        for (id in listOf("vector_positron", "cn_amap_hd", "custom", "unknown")) {
+        for (id in listOf("pixel_terrain", "vector_positron", "cn_amap_hd", "custom", "unknown")) {
             assertEquals("vector_auto", MapTileConfig(presetId = id).nextQuickStyle().presetId)
         }
+    }
+
+    @Test
+    fun `pixel terrain preset tags imagery tiles for nearest client transform while keeping labels crisp`() {
+        val style = MapTileConfig(presetId = "pixel_terrain").resolveStyle(false) as MapStyle.Raster
+        assertEquals("#E9E2CE", style.backgroundColor)
+        assertFalse(MapTileConfig(presetId = "pixel_terrain").isMapVisuallyDark(false))
+
+        val baseSource = style.sources.first()
+        assertEquals("pixel_sat", baseSource.id)
+        assertTrue(baseSource.nearestResampling)
+        assertTrue(baseSource.tiles.all { PixelTileProcessor.isPixelTaggedUrl(it) })
+        baseSource.tiles.forEach { tagged ->
+            val stripped = PixelTileProcessor.stripPixelTag(tagged)
+            assertFalse(PixelTileProcessor.isPixelTaggedUrl(stripped))
+        }
+
+        if (BuildConfig.MAP_SATELLITE_LABEL_URL.isNotEmpty()) {
+            val labelSource = style.sources[1]
+            assertEquals("pixel_roads", labelSource.id)
+            assertFalse(labelSource.nearestResampling)
+            assertTrue(labelSource.tiles.none { PixelTileProcessor.isPixelTaggedUrl(it) })
+        }
+    }
+
+    @Test
+    fun `pixel tile processor strips query tags cleanly and quantizes strictly into cartography palette`() {
+        val tag = "${MapStyleColors.PIXEL_TILE_QUERY_KEY}=${MapStyleColors.PIXEL_TILE_QUERY_VALUE}"
+        assertEquals(
+            "https://example.test/tile?style=6&x=1&y=2",
+            PixelTileProcessor.stripPixelTag("https://example.test/tile?style=6&x=1&y=2&$tag")
+        )
+        assertEquals(
+            "https://example.test/tile?x=1",
+            PixelTileProcessor.stripPixelTag("https://example.test/tile?$tag&x=1")
+        )
+        assertEquals(
+            "https://example.test/tile.png",
+            PixelTileProcessor.stripPixelTag("https://example.test/tile.png?$tag")
+        )
+
+        // Synthetic 16x16 landscape split: left half deep lake blue, right half mountain green with noisy pixel
+        val w = 16
+        val h = 16
+        val src = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            if (x < 8) 0xFF225588.toInt()
+            else if (x == 12 && y == 8) 0xFF101010.toInt() // single-pixel shadow speckle
+            else 0xFF3A7548.toInt()
+        }
+        val out = PixelTileProcessor.transformPixels(src, w, h)
+        assertEquals(src.size, out.size)
+
+        val validPalette = PixelCartographyPalette.argbColors.toSet()
+        out.forEach { px ->
+            assertTrue("Output pixel must belong strictly to curated cartography palette", px in validPalette)
+        }
+        // Single dark shadow speckle inside forest should be smoothed away by 3x3 Kuwahara filter
+        assertEquals(out[8 * w + 11], out[8 * w + 12])
+        // Sharp coastline boundary between lake and forest must remain distinct
+        assertTrue(out[8 * w + 3] != out[8 * w + 12])
     }
 }

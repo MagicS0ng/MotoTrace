@@ -209,23 +209,8 @@ fun ExpandableStatusCapsule(
         canScanGalleryWithGps = permSnapshot.canScanGalleryWithGps
     )
 
-    Surface(
-        shape = RoundedCornerShape(if (expanded) 22.dp else 50.dp),
-        color = palette.hudGlass,
-        shadowElevation = 10.dp,
-        modifier = modifier
-            .animateContentSize(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
-            )
-            .tactileClickable(
-                pressedScale = 0.97f,
-                haptic = HapticKind.TICK,
-                onClick = onToggleExpand
-            )
-    ) {
+    val style = MotoTheme.style
+    val capsuleContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier.padding(
                 horizontal = 14.dp,
@@ -239,25 +224,39 @@ fun ExpandableStatusCapsule(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(if (style.isPixel) 8.dp else 8.dp)
                         .alpha(if (presentation.pulse) pulseAlpha else 1f)
-                        .clip(CircleShape)
-                        .background(presentation.color)
+                        .then(
+                            if (style.isPixel) {
+                                Modifier
+                                    .background(presentation.color)
+                                    .pixelOutline(borderColor = style.inkBorder, pixelUnit = 1.dp)
+                            } else {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(presentation.color)
+                            }
+                        )
                 )
                 Text(
                     text = presentation.title,
                     style = TabularStyle,
                     color = palette.textPrimary,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = if (style.isPixel) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    imageVector = when {
+                        style.isPixel && expanded -> PixelIcons.ChevronUp
+                        style.isPixel -> PixelIcons.ChevronDown
+                        expanded -> Icons.Rounded.KeyboardArrowUp
+                        else -> Icons.Rounded.KeyboardArrowDown
+                    },
                     contentDescription = null,
                     tint = palette.textSecondary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(if (style.isPixel) 14.dp else 16.dp)
                 )
             }
 
@@ -356,6 +355,53 @@ fun ExpandableStatusCapsule(
                     }
                 }
             }
+        }
+    }
+
+    if (style.isPixel) {
+        Box(
+            modifier = modifier
+                .padding(end = 2.dp, bottom = 2.dp)
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessHigh
+                    )
+                )
+                .pixelSurface(
+                    fillColor = palette.hudGlass,
+                    borderColor = style.inkBorder,
+                    shadowColor = style.inkBorder.copy(alpha = 0.35f),
+                    bevelColor = style.bevelHighlight,
+                    pixelUnit = style.pixelUnit,
+                    shadowOffset = 2.dp
+                )
+                .tactileClickable(
+                    haptic = HapticKind.TICK,
+                    onClick = onToggleExpand
+                )
+        ) {
+            capsuleContent()
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(if (expanded) 22.dp else 50.dp),
+            color = palette.hudGlass,
+            shadowElevation = 10.dp,
+            modifier = modifier
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+                .tactileClickable(
+                    pressedScale = 0.97f,
+                    haptic = HapticKind.TICK,
+                    onClick = onToggleExpand
+                )
+        ) {
+            capsuleContent()
         }
     }
 }

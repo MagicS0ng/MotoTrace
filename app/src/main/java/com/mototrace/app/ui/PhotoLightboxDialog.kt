@@ -60,6 +60,7 @@ fun PhotoLightboxDialog(
 ) {
     if (photos.isEmpty()) return
     val palette = MotoTheme.palette
+    val style = MotoTheme.style
     val haptics = rememberMotoHaptics()
     val scope = rememberCoroutineScope()
 
@@ -171,10 +172,10 @@ fun PhotoLightboxDialog(
                 ) {
                     Text(
                         text = stringResource(R.string.lightbox_counter, safePage + 1, photos.size),
-                        style = TabularStyle,
+                        style = motoNumericStyle(),
                         color = MotoOverlayColors.OnMediaPrimary,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
+                        fontSize = if (style.isPixel) 13.5.sp else 15.sp
                     )
                     val metaParts = listOfNotNull(
                         formatLightboxDate(current.takenAtMs),
@@ -217,16 +218,27 @@ fun PhotoLightboxDialog(
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(CircleShape)
-                        .background(MotoOverlayColors.ControlSurface)
+                        .then(
+                            if (style.isPixel) {
+                                Modifier.pixelSurface(
+                                    fillColor = MotoOverlayColors.ControlSurface,
+                                    borderColor = MotoOverlayColors.OnMediaMuted,
+                                    pixelUnit = style.pixelUnit
+                                )
+                            } else {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(MotoOverlayColors.ControlSurface)
+                            }
+                        )
                         .tactileClickable(haptic = HapticKind.TICK, onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = if (style.isPixel) PixelIcons.Close else Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.common_close),
                         tint = MotoOverlayColors.OnMediaPrimary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(if (style.isPixel) 16.dp else 18.dp)
                     )
                 }
             }
@@ -277,7 +289,7 @@ fun PhotoLightboxDialog(
                     label = stringResource(R.string.lightbox_locate_on_map),
                     containerColor = MotoOverlayColors.ControlSurface,
                     contentColor = MotoOverlayColors.OnMediaPrimary,
-                    leadingIcon = Icons.Rounded.MyLocation,
+                    leadingIcon = if (style.isPixel) PixelIcons.MyLocation else Icons.Rounded.MyLocation,
                     leadingIconTint = palette.accent,
                     leadingIconSize = 16.dp,
                     horizontalPadding = 16.dp,
@@ -295,6 +307,7 @@ fun PhotoLightboxDialog(
                     ) {
                         itemsIndexed(photos, key = { _, p -> p.id }) { idx, ph ->
                             val selected = idx == safePage
+                            val thumbShape = if (style.isPixel) PixelSteppedShape(1.dp) else RoundedCornerShape(10.dp)
                             AsyncImage(
                                 model = ph.contentUri,
                                 contentDescription = null,
@@ -302,11 +315,11 @@ fun PhotoLightboxDialog(
                                 onError = { onPhotoLoadError(ph) },
                                 modifier = Modifier
                                     .size(if (selected) 50.dp else 44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(thumbShape)
                                     .border(
                                         width = if (selected) 2.dp else 0.dp,
                                         color = if (selected) palette.accent else Color.Transparent,
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = thumbShape
                                     )
                                     .graphicsLayer {
                                         alpha = if (selected) 1f else 0.62f
