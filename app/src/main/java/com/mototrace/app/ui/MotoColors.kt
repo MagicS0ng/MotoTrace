@@ -104,33 +104,34 @@ val LightMotoPalette = MotoPalette(
 )
 
 /**
- * Curated Neo-Pixel Vintage Cartography Palette (Hue-Shifted Warm Parchment & Iron-Gall Ink).
- * Avoids harsh pure black (#000000) and neon primaries in favor of Endesga/Resurrect-inspired
- * warm cotton paper surfaces, deep plum-charcoal ink outlines, and earthy expedition accents.
+ * Classic 8-bit Famicom / NES Palette (Super Mario & Contra Jungle Red-Green Aesthetic):
+ * Crisp Famicom ivory shell (#FAF6E8), sunlit meadow/jungle green cards (#E4F4DC / #CBE8BE),
+ * iconic Mario crimson red (#D82800) primary actions & accents, Contra/Luigi pipe green (#189820)
+ * active switches & ready states, and razor-sharp 8-bit ink outlines (#141814).
  */
 val PixelMotoPalette = MotoPalette(
     isDark = false,
     bgCanvas = Color(MapStyleColors.PIXEL_CANVAS_ARGB),
-    sheetSurface = Color(0xFFF5EFE0),
-    cardSurface = Color(0xFFEAE1CC),
-    cardElevated = Color(0xFFFBF7EC),
-    pillSurface = Color(0xFFDFD4BC),
-    hudGlass = Color(0xF7F5EFE0),
-    topScrimStart = Color(0x332B2328),
-    textPrimary = Color(0xFF2B2328),
-    textSecondary = Color(0xFF5F5149),
-    textMuted = Color(0xFF8B7C6F),
-    actionPrimaryBg = Color(0xFF2B2328),
-    actionPrimaryFg = Color(0xFFFAF5E8),
-    accent = Color(0xFFD65A31),
-    onAccent = Color(0xFFFFFBF2),
-    accentSoft = Color(0x26D65A31),
-    statusReady = Color(0xFF35875A),
-    statusWarning = Color(0xFFCE842C),
-    danger = Color(0xFFC83E4D),
-    dragHandle = Color(0xFF6B5C52),
-    divider = Color(0xFFCBBBA0),
-    mapPinFrameBg = Color(0xFFFBF7EC).toArgb()
+    sheetSurface = Color(0xFFFAF6E8),
+    cardSurface = Color(0xFFE4F4DC),
+    cardElevated = Color(0xFFFFFFFF),
+    pillSurface = Color(0xFFCBE8BE),
+    hudGlass = Color(0xF7FAF6E8),
+    topScrimStart = Color(0x36141814),
+    textPrimary = Color(0xFF141814),
+    textSecondary = Color(0xFF344C36),
+    textMuted = Color(0xFF607A62),
+    actionPrimaryBg = Color(0xFFD82800),
+    actionPrimaryFg = Color(0xFFFFFFFF),
+    accent = Color(0xFFD82800),
+    onAccent = Color(0xFFFFFFFF),
+    accentSoft = Color(0x24D82800),
+    statusReady = Color(0xFF189820),
+    statusWarning = Color(0xFFE47800),
+    danger = Color(0xFFD82800),
+    dragHandle = Color(0xFF189820),
+    divider = Color(0xFFA8CC9A),
+    mapPinFrameBg = Color(0xFFFAF6E8).toArgb()
 )
 
 /**
@@ -194,10 +195,10 @@ val PixelNumericFontFamily: FontFamily = FontFamily(
 
 val PixelMotoStyle = MotoStyleTokens(
     isPixel = true,
-    inkBorder = Color(0xFF2B2328),
-    hardShadow = Color(0xFFB7A78B),
-    bevelHighlight = Color(0xFFFFFDF7),
-    darkBevelHighlight = Color(0xFF4B3F46),
+    inkBorder = Color(0xFF141814),
+    hardShadow = Color(0xFF8CB480),
+    bevelHighlight = Color(0xFFFFFFFF),
+    darkBevelHighlight = Color(0xFFFF7858),
     pixelUnit = 2.dp,
     numericFont = PixelNumericFontFamily
 )
@@ -234,29 +235,29 @@ object MotoMapColors {
     val DarkVectorBgArgb: Int = MapStyleColors.DARK_VECTOR_BG_ARGB.toInt()
     const val DarkCasingHex = "#0B0C0E"
     const val LightCasingHex = "#FFFFFF"
-    const val PixelCasingHex = "#2B2328"
+    const val PixelCasingHex = "#141814"
     const val MonoTrackCoreHex = "#121513"
     const val MonoTrackCasingHex = "#F6F8F5"
     const val MarkerRingHex = "#FFFFFF"
-    const val PixelMarkerRingHex = "#FBF7EC"
+    const val PixelMarkerRingHex = "#FFFFFF"
     const val StartEndpointHex = "#22C55E"
-    const val PixelStartEndpointHex = "#35875A"
+    const val PixelStartEndpointHex = "#189820"
     const val PinShadowArgb: Int = 0x78000000
-    const val PixelPinShadowArgb: Int = 0xB82B2328.toInt()
-    const val PixelInkArgb: Int = 0xFF2B2328.toInt()
-    const val PixelHighlightArgb: Int = 0xFFFFFDF7.toInt()
+    const val PixelPinShadowArgb: Int = 0xB8141814.toInt()
+    const val PixelInkArgb: Int = 0xFF141814.toInt()
+    const val PixelHighlightArgb: Int = 0xFFFFFFFF.toInt()
     val PinPlaceholderArgb: Int = Color(0xFF34373E).toArgb()
 
     val SwatchDark = Color(0xFF17181B)
     val SwatchLight = Color(MapStyleColors.LIGHT_CANVAS_ARGB)
     val SwatchSatellite = Color(0xFF1B2B21)
-    val SwatchPixelTerrain = Color(0xFF7EA67B)
+    val SwatchPixelTerrain = Color(0xFF28A828)
     val SwatchRoute = DarkMotoPalette.accent
 }
 
 /**
  * Curated multi-track color spectrum with distinct hues across consecutive rides and crisp contrast
- * on dark, light, and vintage pixel maps.
+ * on dark, light, and classic 8-bit Famicom pixel maps.
  */
 object RideTrackColors {
     private val darkSpectrum = listOf(
@@ -285,18 +286,18 @@ object RideTrackColors {
         Color(0xFF16A34A)
     )
 
-    // Hue-shifted vintage cartography inks inspired by Endesga 32 / Resurrect 64
+    // Classic NES / Famicom 2C02 player colors tuned to pop crisply against lush green & ocean blue maps
     private val pixelSpectrum = listOf(
-        Color(0xFF2B6CB0),
-        Color(0xFFD65A31),
-        Color(0xFF2F855A),
-        Color(0xFFC67D24),
-        Color(0xFF7C4D8B),
-        Color(0xFFC83E4D),
-        Color(0xFF277D7B),
-        Color(0xFF3B5DC9),
-        Color(0xFF9C7A1F),
-        Color(0xFF4F8A47)
+        Color(0xFFD82800), // 0: Mario Crimson
+        Color(0xFFF8B800), // 1: Coin Gold (rideId=3)
+        Color(0xFF0058F8), // 2: Contra Bill Royal Blue
+        Color(0xFFE40028), // 3: Super Mario Cap Red
+        Color(0xFFFC7400), // 4: Fire Flower Blaze Orange (rideId=2)
+        Color(0xFFB800B8), // 5: Famicom Arcade Magenta
+        Color(0xFF00B8D8), // 6: Spread-Gun Laser Cyan
+        Color(0xFFD82800), // 7: 1P Classic Mario Red (rideId=1!)
+        Color(0xFFE40058), // 8: Falcon Ruby Red
+        Color(0xFFFFA000)  // 9: Starman Amber Gold
     )
 
     fun colorForRide(

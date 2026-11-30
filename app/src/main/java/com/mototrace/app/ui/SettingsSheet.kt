@@ -961,8 +961,8 @@ private fun MapSwatchCard(
             when (preset) {
                 BuiltinMapPreset.CN_AUTO -> {
                     if (style.isPixel) {
-                        drawRect(PixelMotoPalette.bgCanvas)
-                        drawRect(Color(0xFF6AA4C4), size = size.copy(width = size.width * 0.44f))
+                        drawRect(Color(0xFF4CDC48))
+                        drawRect(Color(0xFF2088F8), size = size.copy(width = size.width * 0.44f))
                     } else {
                         drawRect(MotoMapColors.SwatchDark, size = size.copy(width = size.width * 0.5f))
                         drawRect(

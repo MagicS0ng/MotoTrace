@@ -201,7 +201,7 @@ class MapStyleTest {
     @Test
     fun `pixel terrain preset tags imagery tiles for nearest client transform while keeping labels crisp`() {
         val style = MapTileConfig(presetId = "pixel_terrain").resolveStyle(false) as MapStyle.Raster
-        assertEquals("#E9E2CE", style.backgroundColor)
+        assertEquals("#D6F0BE", style.backgroundColor)
         assertFalse(MapTileConfig(presetId = "pixel_terrain").isMapVisuallyDark(false))
 
         val baseSource = style.sources.first()
@@ -256,7 +256,16 @@ class MapStyleTest {
         }
         // Single dark shadow speckle inside forest should be smoothed away by 3x3 Kuwahara filter
         assertEquals(out[8 * w + 11], out[8 * w + 12])
-        // Sharp coastline boundary between lake and forest must remain distinct
-        assertTrue(out[8 * w + 3] != out[8 * w + 12])
+        // Sharp coastline boundary between lake and forest must remain distinct (blue water vs green jungle)
+        val waterPx = out[8 * w + 3]
+        val forestPx = out[8 * w + 12]
+        assertTrue(waterPx != forestPx)
+        assertTrue((waterPx and 0xFF) > ((waterPx ushr 16) and 0xFF))
+        assertTrue(((forestPx ushr 8) and 0xFF) > (forestPx and 0xFF))
+
+        // Teal-tinted highland lakes (low red, blue > red + 7) map cleanly onto the Mario blue water ramp
+        val highlandLake = IntArray(64) { 0xFF1E3A28.toInt() }
+        val lakeOut = PixelTileProcessor.transformPixels(highlandLake, 8, 8).first()
+        assertTrue("Highland lake should map to blue water ramp", (lakeOut and 0xFF) > ((lakeOut ushr 8) and 0xFF))
     }
 }

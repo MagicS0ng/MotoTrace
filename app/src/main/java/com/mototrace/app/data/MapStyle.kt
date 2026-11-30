@@ -5,18 +5,18 @@ import com.mototrace.app.BuildConfig
 object MapStyleColors {
     const val DARK_CANVAS_ARGB = 0xFF141416L
     const val LIGHT_CANVAS_ARGB = 0xFFECEAE4L
-    const val PIXEL_CANVAS_ARGB = 0xFFE9E2CEL
+    const val PIXEL_CANVAS_ARGB = 0xFFD6F0BEL
     const val DARK_VECTOR_BG_ARGB = 0xFF16171AL
     const val SATELLITE_BG_ARGB = 0xFF0F1412L
 
     const val DARK_CANVAS_HEX = "#141416"
     const val LIGHT_CANVAS_HEX = "#ECEAE4"
-    const val PIXEL_CANVAS_HEX = "#E9E2CE"
+    const val PIXEL_CANVAS_HEX = "#D6F0BE"
     const val DARK_VECTOR_BG_HEX = "#16171A"
     const val SATELLITE_BG_HEX = "#0F1412"
 
     const val PIXEL_TILE_QUERY_KEY = "_mt_pixel"
-    const val PIXEL_TILE_QUERY_VALUE = "v2"
+    const val PIXEL_TILE_QUERY_VALUE = "v3"
 }
 
 internal fun tagPixelTerrainUrl(url: String): String {

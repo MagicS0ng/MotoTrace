@@ -30,45 +30,43 @@ import java.util.concurrent.Semaphore
 import kotlin.math.roundToInt
 
 /**
- * Curated 24-color hue-shifted cartography palette (inspired by Resurrect 64 & Endesga 32)
- * tuned specifically for satellite/terrain-to-pixel-art conversion:
- * - Warm parchment sand & rocky ridges avoid muddy dark shadows.
- * - Distinct blue/teal water ramps & sage/pine forest ramps keep landscapes clean and readable
- *   underneath bright expedition track polylines.
+ * Classic 24-color 8-bit Famicom / NES 2C02 cartography palette
+ * (Super Mario World overworld & Contra Stage 1 Jungle aesthetic):
+ * - Vivid Mario ocean & sky blues (#0058F8 -> #3CBCFC)
+ * - Punchy Contra jungle & pipe greens (#005800 -> #00A800 -> #58D854)
+ * - Iconic Mario red-brick cliffs, coin-gold roads, and warm overworld sand (#C84C0C -> #FC9838 -> #FCE8B8)
  */
 internal object PixelCartographyPalette {
-    // Daylight storybook 16-bit cartography ramp: bright azure lakes, sage-to-meadow ridges,
-    // warm parchment valleys (no crushed dark mud tones so bright tracks & top HUD pop cleanly).
     val argbColors: IntArray = intArrayOf(
-        // Clear vintage water ramp (deep azure -> lake cerulean -> sky teal -> shallow foam)
-        0xFF3A6A94.toInt(),
-        0xFF4F86B0.toInt(),
-        0xFF6BA3C4.toInt(),
-        0xFF93C4D4.toInt(),
-        // Sunlit mountain & meadow ramp (deep pine -> mountain sage -> hillside green -> bright grass -> sunlit meadow)
-        0xFF4A735A.toInt(),
-        0xFF608E68.toInt(),
-        0xFF7FA873.toInt(),
-        0xFFA2BE7E.toInt(),
-        0xFFC3CF91.toInt(),
-        // Warm earth, canyon & parchment ramp (warm umber -> sandstone -> dry ochre -> warm sand -> parchment -> pale cream)
-        0xFF7B6554.toInt(),
-        0xFF987F69.toInt(),
-        0xFFB59B7E.toInt(),
-        0xFFCDB696.toInt(),
-        0xFFE2D1B2.toInt(),
-        0xFFF0E5CE.toInt(),
-        // Soft highland stone & snow ramp (cool mountain shadow -> weathered slate -> limestone -> pebble -> snow ivory)
-        0xFF696873.toInt(),
-        0xFF87868E.toInt(),
-        0xFFA8A6A8.toInt(),
-        0xFFC8C5C0.toInt(),
-        0xFFECE8DE.toInt(),
-        // Natural accents (terracotta ridge, warm clay, misty blue-green, olive valley)
-        0xFFBC7457.toInt(),
-        0xFFD69A6A.toInt(),
-        0xFF5D7C72.toInt(),
-        0xFF8CA68C.toInt()
+        // NES Ocean & Lake Blue ramp ($11 -> $21 -> $2C -> $3C)
+        0xFF0058F8.toInt(),
+        0xFF2088F8.toInt(),
+        0xFF3CBCFC.toInt(),
+        0xFF88D8FF.toInt(),
+        // Contra Jungle & Mario Pipe Green ramp ($0A -> $1A -> $2A -> $3A)
+        0xFF005800.toInt(),
+        0xFF008000.toInt(),
+        0xFF00A800.toInt(),
+        0xFF38C828.toInt(),
+        0xFF58D854.toInt(),
+        0xFF98E858.toInt(),
+        // Mario Ground Brick, Terracotta Cliff & Overworld Sand ramp ($07 -> $17 -> $27 -> $37)
+        0xFF7C2800.toInt(),
+        0xFFA83408.toInt(),
+        0xFFC84C0C.toInt(),
+        0xFFE47828.toInt(),
+        0xFFFC9838.toInt(),
+        0xFFFCE4A8.toInt(),
+        // Fortress Steel Stone & Cloud Snow ramp ($00 -> $10 -> $20 -> $30)
+        0xFF586068.toInt(),
+        0xFF889298.toInt(),
+        0xFFD0DCD0.toInt(),
+        0xFFFCFCFC.toInt(),
+        // Classic 8-bit Famicom Accents (Mario Crimson, Coin Gold, Lagoon Teal, Meadow Lime)
+        0xFFD82800.toInt(),
+        0xFFF8B800.toInt(),
+        0xFF008894.toInt(),
+        0xFFB8E478.toInt()
     )
 
     val red: IntArray = IntArray(argbColors.size) { (argbColors[it] ushr 16) and 0xFF }
@@ -228,28 +226,43 @@ internal object PixelTileProcessor {
                 var gf = ((c ushr 8) and 0xFF).toFloat()
                 var bf = (c and 0xFF).toFloat()
 
-                // Daylight storybook tone lift: brighten dark satellite mountains into airy vintage hues
+                // Famicom 2C02 color-separation boost: crisp Mario blues, Contra jungle greens, and warm brick earth
                 val luma = 0.299f * rf + 0.587f * gf + 0.114f * bf
                 val invLuma = (255f - luma) / 255f
-                val shadowLift = invLuma * invLuma * 58f + invLuma * 14f
+                val shadowLift = invLuma * invLuma * 28f + invLuma * 8f
 
-                // Satellite lakes & seas often photograph dark teal-green (B nearly >= R, low R);
-                // nudge clear water pixels gently toward serene vintage azure while keeping land warm.
-                val looksLikeWater = bf >= rf + 4f && gf >= rf + 2f && luma < 125f
+                val looksLikeWater = (bf >= rf + 7f && bf >= gf - 22f && rf < 72f && luma < 122f) ||
+                    (bf > gf && bf >= rf + 6f && luma < 148f)
+                val looksLikeFoliage = !looksLikeWater &&
+                    ((gf >= rf - 1f && gf >= bf + 6f) || (luma < 105f && gf >= rf + 2f && gf >= bf))
 
                 rf += shadowLift
                 gf += shadowLift
                 bf += shadowLift
 
-                val avg = (rf + gf + bf) / 3f
-                if (looksLikeWater) {
-                    rf = avg + (rf - avg) * 1.15f - 10f
-                    gf = avg + (gf - avg) * 1.12f + 4f
-                    bf = avg + (bf - avg) * 1.24f + 22f
-                } else {
-                    rf = avg + (rf - avg) * 1.18f + 6f
-                    gf = avg + (gf - avg) * 1.18f + 4f
-                    bf = avg + (bf - avg) * 1.10f - 3f
+                when {
+                    looksLikeWater -> {
+                        rf = rf * 0.42f
+                        gf = gf * 0.96f + 26f
+                        bf = bf * 1.48f + 76f
+                    }
+                    looksLikeFoliage -> {
+                        rf = rf * 0.64f
+                        gf = gf * 1.36f + 34f
+                        bf = bf * 0.60f
+                    }
+                    rf > gf + 5f -> {
+                        // Terracotta roofs, canyon ridges & red-brick soil
+                        rf = rf * 1.26f + 22f
+                        gf = gf * 0.92f + 6f
+                        bf = bf * 0.68f
+                    }
+                    else -> {
+                        val avg = (rf + gf + bf) / 3f
+                        rf = avg + (rf - avg) * 1.35f + 10f
+                        gf = avg + (gf - avg) * 1.35f + 8f
+                        bf = avg + (bf - avg) * 1.20f - 4f
+                    }
                 }
 
                 val dither = bayer[bRow + (x and 3)] * DITHER_SPREAD
@@ -413,9 +426,9 @@ internal fun createMapLibrePixelHttpClient(): OkHttpClient =
         .build()
 
 /**
- * Restyles an OpenFreeMap / OpenMapTiles vector style in-place into a serene, high-legibility
- * 16-bit vintage cartography map (warm parchment land, clear vintage azure lakes, sage forests,
- * quiet secondary roads, hidden commercial POI clutter, and crisp iron-gall ink place names).
+ * Restyles an OpenFreeMap / OpenMapTiles vector style in-place into a classic 8-bit Famicom
+ * overworld map (Super Mario & Contra inspired: lush meadow & jungle greens, vivid ocean blue,
+ * red-brick towns, coin-gold highways, and crisp 8-bit ink labels).
  */
 internal fun applyPixelVectorStyle(style: Style) {
     style.layers.forEach { layer ->
@@ -425,12 +438,12 @@ internal fun applyPixelVectorStyle(style: Style) {
         when (layer) {
             is BackgroundLayer -> {
                 runCatching {
-                    layer.setProperties(PropertyFactory.backgroundColor(0xFFEFE7D3.toInt()))
+                    layer.setProperties(PropertyFactory.backgroundColor(0xFFD6F0BE.toInt()))
                 }
             }
 
             is FillExtrusionLayer -> {
-                // Flat 2D pixel cartography clashes with 3D extruded gray buildings
+                // Flat 2D 8-bit overworld clashes with 3D extruded gray buildings
                 runCatching {
                     layer.setProperties(PropertyFactory.visibility(Property.NONE))
                 }
@@ -441,15 +454,15 @@ internal fun applyPixelVectorStyle(style: Style) {
                     when {
                         lid.contains("water") || lid.contains("ocean") || lid.contains("lake") -> {
                             layer.setProperties(
-                                PropertyFactory.fillColor(0xFF72AAC8.toInt()),
-                                PropertyFactory.fillOutlineColor(0xFF477B9E.toInt()),
+                                PropertyFactory.fillColor(0xFF2088F8.toInt()),
+                                PropertyFactory.fillOutlineColor(0xFF0058D8.toInt()),
                                 PropertyFactory.fillAntialias(false)
                             )
                         }
 
                         lid.contains("wood") || lid.contains("forest") -> {
                             layer.setProperties(
-                                PropertyFactory.fillColor(0xFFA2BD8E.toInt()),
+                                PropertyFactory.fillColor(0xFF28B428.toInt()),
                                 PropertyFactory.fillAntialias(false)
                             )
                         }
@@ -457,29 +470,29 @@ internal fun applyPixelVectorStyle(style: Style) {
                         lid.contains("park") || lid.contains("grass") || lid.contains("meadow") ||
                             lid.contains("green") || lid.contains("landcover") || lid.contains("natural") -> {
                             layer.setProperties(
-                                PropertyFactory.fillColor(0xFFC1D2A6.toInt()),
+                                PropertyFactory.fillColor(0xFF68DC58.toInt()),
                                 PropertyFactory.fillAntialias(false)
                             )
                         }
 
                         lid.contains("sand") || lid.contains("beach") || lid.contains("desert") -> {
                             layer.setProperties(
-                                PropertyFactory.fillColor(0xFFE6D5AB.toInt()),
+                                PropertyFactory.fillColor(0xFFFCE098.toInt()),
                                 PropertyFactory.fillAntialias(false)
                             )
                         }
 
                         lid.contains("ice") || lid.contains("glacier") || lid.contains("snow") -> {
                             layer.setProperties(
-                                PropertyFactory.fillColor(0xFFF6F1E4.toInt()),
+                                PropertyFactory.fillColor(0xFFFCFCFC.toInt()),
                                 PropertyFactory.fillAntialias(false)
                             )
                         }
 
                         lid.contains("building") -> {
                             layer.setProperties(
-                                PropertyFactory.fillColor(0xFFE1D5BB.toInt()),
-                                PropertyFactory.fillOutlineColor(0xFFC2B093.toInt()),
+                                PropertyFactory.fillColor(0xFFF4B898.toInt()),
+                                PropertyFactory.fillOutlineColor(0xFFC84C0C.toInt()),
                                 PropertyFactory.fillAntialias(false)
                             )
                         }
@@ -487,7 +500,7 @@ internal fun applyPixelVectorStyle(style: Style) {
                         lid.contains("residential") || lid.contains("urban") ||
                             lid.contains("commercial") || lid.contains("industrial") || lid.contains("landuse") -> {
                             layer.setProperties(
-                                PropertyFactory.fillColor(0xFFE8DEC6.toInt()),
+                                PropertyFactory.fillColor(0xFFF8ECC8.toInt()),
                                 PropertyFactory.fillAntialias(false)
                             )
                         }
@@ -499,22 +512,22 @@ internal fun applyPixelVectorStyle(style: Style) {
                 runCatching {
                     val lineColor = when {
                         lid.contains("waterway") || lid.contains("river") || lid.contains("stream") ->
-                            0xFF6AA4C4.toInt()
+                            0xFF2088F8.toInt()
                         lid.contains("boundary") || lid.contains("admin") ->
-                            0xFF9A8672.toInt()
+                            0xFF587C58.toInt()
                         lid.contains("rail") ->
-                            0xFF7B6D62.toInt()
+                            0xFF684838.toInt()
                         lid.contains("casing") || lid.contains("outline") ->
-                            if (lid.contains("motorway") || lid.contains("trunk")) 0xFF8C5B35.toInt()
-                            else 0xFFB8A385.toInt()
+                            if (lid.contains("motorway") || lid.contains("trunk")) 0xFFA83408.toInt()
+                            else 0xFF7CA870.toInt()
                         lid.contains("motorway") || lid.contains("trunk") ->
-                            0xFFE09B57.toInt()
+                            0xFFFC9838.toInt()
                         lid.contains("primary") || lid.contains("secondary") ->
-                            0xFFF6E3A6.toInt()
+                            0xFFFCE078.toInt()
                         lid.contains("tertiary") || lid.contains("road") || lid.contains("highway") ->
-                            0xFFFBF5E4.toInt()
+                            0xFFFCFCFC.toInt()
                         else ->
-                            0xFFD9CCB2.toInt()
+                            0xFFB8DC9C.toInt()
                     }
                     layer.setProperties(
                         PropertyFactory.lineColor(lineColor),
@@ -532,9 +545,9 @@ internal fun applyPixelVectorStyle(style: Style) {
                     } else if (!lid.contains("shield")) {
                         val isWaterLabel = lid.contains("water") || lid.contains("lake") || lid.contains("river")
                         layer.setProperties(
-                            PropertyFactory.textColor(if (isWaterLabel) 0xFF2B4C7E.toInt() else 0xFF2B2328.toInt()),
-                            PropertyFactory.textHaloColor(if (isWaterLabel) 0xFFDCEBF2.toInt() else 0xFFF5EFE0.toInt()),
-                            PropertyFactory.textHaloWidth(1.5f)
+                            PropertyFactory.textColor(if (isWaterLabel) 0xFF0038A8.toInt() else 0xFF141814.toInt()),
+                            PropertyFactory.textHaloColor(if (isWaterLabel) 0xFFD8F0FF.toInt() else 0xFFFCFCFC.toInt()),
+                            PropertyFactory.textHaloWidth(1.6f)
                         )
                     }
                 }
