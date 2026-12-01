@@ -18,3 +18,4 @@
 # Keystore files
 *.jks
 *.keystore
+/keystore.properties

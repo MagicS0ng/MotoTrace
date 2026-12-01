@@ -16,6 +16,34 @@ fun loadMapProperties(name: String): Properties = Properties().apply {
 
 val mapDefaults = loadMapProperties("map.defaults.properties")
 val mapLocal = loadMapProperties("map.local.properties")
+val keystoreProps = loadMapProperties("keystore.properties")
+
+fun resolveSigningValue(propKey: String, fileKey: String, trimValue: Boolean = false): String {
+    val raw = providers.gradleProperty(propKey).orNull
+        ?: providers.environmentVariable(propKey).orNull
+        ?: keystoreProps.getProperty(fileKey)
+        ?: return ""
+    return if (trimValue) raw.trim() else raw
+}
+
+val releaseSigningInputs = linkedMapOf(
+    "RELEASE_STORE_FILE / storeFile" to resolveSigningValue("RELEASE_STORE_FILE", "storeFile", trimValue = true),
+    "RELEASE_STORE_PASSWORD / storePassword" to resolveSigningValue("RELEASE_STORE_PASSWORD", "storePassword"),
+    "RELEASE_KEY_ALIAS / keyAlias" to resolveSigningValue("RELEASE_KEY_ALIAS", "keyAlias", trimValue = true),
+    "RELEASE_KEY_PASSWORD / keyPassword" to resolveSigningValue("RELEASE_KEY_PASSWORD", "keyPassword")
+)
+val missingSigningFields = releaseSigningInputs.filterValues { it.isBlank() }.keys
+require(missingSigningFields.isEmpty() || missingSigningFields.size == releaseSigningInputs.size) {
+    "Incomplete release signing configuration; missing: ${missingSigningFields.joinToString(", ")}"
+}
+val hasReleaseKeystore = missingSigningFields.isEmpty()
+val requireReleaseSigning = (
+    providers.gradleProperty("REQUIRE_RELEASE_SIGNING").orNull
+        ?: providers.environmentVariable("REQUIRE_RELEASE_SIGNING").orNull
+    )?.trim()?.equals("true", ignoreCase = true) == true
+require(!requireReleaseSigning || hasReleaseKeystore) {
+    "REQUIRE_RELEASE_SIGNING=true requires release signing credentials via keystore.properties or RELEASE_* variables"
+}
 val mapValues = mapDefaults.stringPropertyNames().associateWith { name ->
     providers.gradleProperty(name).orNull
         ?: providers.environmentVariable(name).orNull
@@ -99,11 +127,41 @@ android {
         resourceConfigurations += listOf("zh", "en")
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                val releaseStorePath = releaseSigningInputs.getValue("RELEASE_STORE_FILE / storeFile")
+                val resolvedStore = File(releaseStorePath).let { candidate ->
+                    if (candidate.isAbsolute) candidate else rootProject.file(releaseStorePath)
+                }
+                require(resolvedStore.isFile) {
+                    "Configured release keystore not found at ${resolvedStore.path}"
+                }
+                storeFile = resolvedStore
+                storePassword = releaseSigningInputs.getValue("RELEASE_STORE_PASSWORD / storePassword")
+                keyAlias = releaseSigningInputs.getValue("RELEASE_KEY_ALIAS / keyAlias")
+                keyPassword = releaseSigningInputs.getValue("RELEASE_KEY_PASSWORD / keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

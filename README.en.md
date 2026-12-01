@@ -40,6 +40,14 @@ Run unit tests and static analysis:
 ./gradlew testDebugUnitTest lintDebug
 ```
 
+Build a minified, resource-shrunk release APK:
+
+```bash
+./gradlew assembleRelease
+```
+
+The release APK is generated at `app/build/outputs/apk/release/app-release.apk`. When no release keystore is configured, the build falls back to the `debug` signing config so contributors can verify release builds locally. For official distribution, create a Git-ignored `keystore.properties` file at the project root (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) or pass `RELEASE_STORE_FILE`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD` via Gradle properties or environment variables (add `-PREQUIRE_RELEASE_SIGNING=true` to enforce release signing so in-place app upgrades preserve local trip data). Pushing a `v*` version tag triggers the [Release workflow](.github/workflows/release.yml), which verifies `versionName`, runs unit tests and Lint, signs the APK using repository secrets (`RELEASE_KEYSTORE_BASE64` plus the three credential secrets), and publishes the APK and SHA-256 checksum to GitHub Releases.
+
 ## Getting map access
 
 ### Default service OpenFreeMap
@@ -55,7 +63,7 @@ No additional service registration is needed if you keep the default map.
 
 ### Other services
 
-You can also use a MapLibre-compatible provider such as MapTiler; follow its [official documentation](https://docs.maptiler.com/guides/developer/credentials/api-key/) to obtain a key and map URLs. Existing AMap presets use direct tile URLs; an [AMap Android SDK key](https://developer.amap.com/api/maps-sdk-for-android/guide/create-project/get-key) requires a separate SDK integration and cannot be used directly with those URLs.
+You can also use a MapLibre-compatible provider such as MapTiler; follow its [official documentation](https://docs.maptiler.com/guides/developer/credentials/api-key/) to obtain a key and map URLs. Existing AMap presets use direct tile URLs for personal evaluation and testing only; for public redistribution or heavy usage, configure compliant provider URLs under the provider's terms of service. Note that an [AMap Android SDK key](https://developer.amap.com/api/maps-sdk-for-android/guide/create-project/get-key) requires a separate SDK integration and cannot be used directly with those URLs.
 
 ### Configure the obtained URLs
 

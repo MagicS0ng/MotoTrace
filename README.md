@@ -40,6 +40,14 @@ Windows 使用 `gradlew.bat assembleDebug`。APK 输出到 `app/build/outputs/ap
 ./gradlew testDebugUnitTest lintDebug
 ```
 
+构建体积优化与代码压缩后的 Release 包：
+
+```bash
+./gradlew assembleRelease
+```
+
+APK 输出到 `app/build/outputs/apk/release/app-release.apk`。未配置签名时默认回退为 `debug` 签名，便于外部贡献者本地构建验证；正式分发可在项目根目录新建被 Git 忽略的 `keystore.properties`（填写 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`），或通过 `RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 注入签名（加上 `-PREQUIRE_RELEASE_SIGNING=true` 可强制要求正式签名，避免版本升级断签导致行程记录无法覆盖保留）。推送 `v*` 版本标签时，[Release 工作流](.github/workflows/release.yml)会自动校验版本号、执行单测与 Lint，并使用仓库 Secrets（`RELEASE_KEYSTORE_BASE64` 及上述三个密码/别名项）构建签名 APK 与 SHA-256 校验文件发布至 GitHub Releases。
+
 ## 如何获取地图访问
 
 ### 默认服务 OpenFreeMap
@@ -55,7 +63,7 @@ https://tiles.openfreemap.org/styles/dark
 
 ### 其他服务
 
-也可使用 MapTiler 等兼容 MapLibre 的服务，按其[官方文档](https://docs.maptiler.com/guides/developer/credentials/api-key/)申请 Key 和获取地图地址。现有高德预设使用瓦片直连；[高德 Android SDK 的 Key](https://developer.amap.com/api/maps-sdk-for-android/guide/create-project/get-key)需要单独接入 SDK，不能直接用于这些地址。
+也可使用 MapTiler 等兼容 MapLibre 的服务，按其[官方文档](https://docs.maptiler.com/guides/developer/credentials/api-key/)申请 Key 和获取地图地址。现有高德预设使用瓦片直连，仅作个人学习与联调示例；公开分发或高频使用请按对应服务商条款替换为自有服务地址，且[高德 Android SDK 的 Key](https://developer.amap.com/api/maps-sdk-for-android/guide/create-project/get-key)需要单独接入 SDK，不能直接用于这些地址。
 
 ### 拿到访问地址后的配置
 
