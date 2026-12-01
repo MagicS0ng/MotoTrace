@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +59,8 @@ import com.mototrace.app.compat.SelectableBtDevice
 import com.mototrace.app.compat.StorageMaintenanceHelper
 import com.mototrace.app.data.AppThemeMode
 import com.mototrace.app.data.BuiltinMapPreset
+import com.mototrace.app.data.DistanceUnitMode
+import com.mototrace.app.data.DistanceUnitSystem
 import com.mototrace.app.data.MapTileConfig
 import com.mototrace.app.domain.RideSoundtrackSession
 import kotlinx.coroutines.Dispatchers
@@ -91,7 +94,9 @@ private fun inspectSettingsDeviceStatus(context: Context, app: MotoTraceApp): Se
 @Composable
 fun SettingsSheet(
     currentConfig: MapTileConfig,
+    ridesCount: Int = 0,
     onSaveConfig: (MapTileConfig) -> Unit,
+    onOpenBatchExport: () -> Unit = {},
     onDismiss: () -> Unit,
     isEasterEggRunning: Boolean = false,
     onPixelComboStep: (Int) -> Unit = {},
@@ -278,6 +283,44 @@ fun SettingsSheet(
                 )
             }
 
+            // 1b. Distance & Elevation Unit Selector (Auto by Locale / Metric / Imperial)
+            SettingsSectionCard(
+                title = stringResource(R.string.settings_section_units),
+                contentSpacing = 8.dp
+            ) {
+                val unitModes = DistanceUnitMode.entries
+                val activeUnitIdx = unitModes.indexOf(currentConfig.unitMode).coerceAtLeast(0)
+                val deviceLocale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+                val autoResolved = remember(deviceLocale) { DistanceUnitSystem.fromLocale(deviceLocale) }
+
+                MotoSegmentedControl(
+                    labels = unitModes.map { stringResource(it.labelRes) },
+                    selectedIndex = activeUnitIdx,
+                    onSelect = { idx ->
+                        val picked = unitModes[idx]
+                        if (picked != currentConfig.unitMode) {
+                            updateConfig { copy(unitMode = picked) }
+                        }
+                    },
+                    containerColor = palette.sheetSurface,
+                    indicatorColor = palette.cardElevated
+                )
+
+                if (currentConfig.unitMode == DistanceUnitMode.AUTO) {
+                    Text(
+                        text = stringResource(
+                            if (autoResolved == DistanceUnitSystem.IMPERIAL) {
+                                R.string.settings_units_auto_hint_imperial
+                            } else {
+                                R.string.settings_units_auto_hint_metric
+                            }
+                        ),
+                        fontSize = 11.5.sp,
+                        color = palette.textMuted
+                    )
+                }
+            }
+
             // 2. Visual Base-Map Swatches
             SettingsSectionCard(
                 title = stringResource(R.string.settings_section_map_style),
@@ -389,6 +432,37 @@ fun SettingsSheet(
                             )
                         }
                     }
+                }
+            }
+
+            // 2b. Ride Archive & Batch Export
+            SettingsSectionCard(
+                title = stringResource(R.string.settings_section_data_export),
+                contentSpacing = 12.dp
+            ) {
+                SettingsActionRow(
+                    title = stringResource(R.string.settings_export_title),
+                    subtitle = if (ridesCount > 0) {
+                        stringResource(R.string.settings_export_sub_fmt, ridesCount)
+                    } else {
+                        stringResource(R.string.settings_export_empty_sub)
+                    }
+                ) {
+                    MotoPillButton(
+                        label = stringResource(R.string.settings_export_action),
+                        leadingIcon = Icons.Rounded.FileDownload,
+                        leadingIconSize = 14.dp,
+                        containerColor = if (ridesCount > 0) palette.actionPrimaryBg else palette.sheetSurface,
+                        contentColor = if (ridesCount > 0) palette.actionPrimaryFg else palette.textMuted,
+                        fontWeight = if (ridesCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                        haptic = HapticKind.CONFIRM,
+                        onClick = {
+                            if (ridesCount > 0) {
+                                onDismiss()
+                                onOpenBatchExport()
+                            }
+                        }
+                    )
                 }
             }
 

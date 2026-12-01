@@ -179,7 +179,7 @@ fun PhotoLightboxDialog(
                     )
                     val metaParts = listOfNotNull(
                         formatLightboxDate(current.takenAtMs),
-                        current.altitudeM?.let { stringResource(R.string.fmt_altitude_long, it.toInt()) },
+                        current.altitudeM?.let { formatAltitudeLong(it) },
                         stringResource(
                             if (current.isInterpolated) R.string.lightbox_source_interpolated
                             else R.string.lightbox_source_exif

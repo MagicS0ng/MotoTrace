@@ -11,10 +11,13 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import com.mototrace.app.MainActivity
+import com.mototrace.app.MotoTraceApp
 import com.mototrace.app.R
+import com.mototrace.app.data.DistanceUnitSystem
 import com.mototrace.app.domain.RideStateMachine
 import com.mototrace.app.service.PassiveTrackingService
 import com.mototrace.app.service.TrackingRuntimeState
+import com.mototrace.app.ui.UiFormatters
 import java.util.Locale
 
 data class LiveNotificationSpec(
@@ -54,18 +57,38 @@ object LiveNotificationHelper {
     @Volatile
     private var lastLoggedNotifAtMs: Long = 0L
 
+    private fun resolveUnitSystem(context: Context?): DistanceUnitSystem {
+        val app = context?.applicationContext as? MotoTraceApp
+        val locale = context?.resources?.configuration?.locales?.get(0) ?: Locale.getDefault()
+        return app?.mapConfigStore?.config?.value?.unitMode?.resolve(locale)
+            ?: if (context != null) DistanceUnitSystem.fromLocale(locale) else DistanceUnitSystem.METRIC
+    }
+
     /**
      * Formats compact status chip text strictly <= 7 characters so Android 16+ Live Update pills
      * and lockscreen capsules never truncate or fall back to icon-only mode.
      */
-    fun formatCompactKmChip(distanceMeters: Double, context: Context? = null): String {
-        val km = (distanceMeters / 1000.0).coerceAtLeast(0.0)
-        return when {
-            km < 100.0 -> context?.getString(R.string.notif_chip_km_decimal, km)
-                ?: String.format(Locale.US, "%.1fkm", km)
-            km < 10_000.0 -> context?.getString(R.string.notif_chip_km_int, km.toInt())
-                ?: String.format(Locale.US, "%dkm", km.toInt())
-            else -> context?.getString(R.string.notif_chip_km_max) ?: "9999km"
+    fun formatCompactKmChip(
+        distanceMeters: Double,
+        context: Context? = null,
+        unitSystem: DistanceUnitSystem = resolveUnitSystem(context)
+    ): String {
+        val dist = UiFormatters.metersToMajorDistance(distanceMeters, unitSystem)
+        return when (unitSystem) {
+            DistanceUnitSystem.METRIC -> when {
+                dist < 100.0 -> context?.getString(R.string.notif_chip_km_decimal, dist)
+                    ?: String.format(Locale.US, "%.1fkm", dist)
+                dist < 10_000.0 -> context?.getString(R.string.notif_chip_km_int, dist.toInt())
+                    ?: String.format(Locale.US, "%dkm", dist.toInt())
+                else -> context?.getString(R.string.notif_chip_km_max) ?: "9999km"
+            }
+            DistanceUnitSystem.IMPERIAL -> when {
+                dist < 100.0 -> context?.getString(R.string.notif_chip_mi_decimal, dist)
+                    ?: String.format(Locale.US, "%.1fmi", dist)
+                dist < 10_000.0 -> context?.getString(R.string.notif_chip_mi_int, dist.toInt())
+                    ?: String.format(Locale.US, "%dmi", dist.toInt())
+                else -> context?.getString(R.string.notif_chip_mi_max) ?: "9999mi"
+            }
         }
     }
 
@@ -511,12 +534,17 @@ object LiveNotificationHelper {
         context: Context,
         state: TrackingRuntimeState
     ): Pair<String, String> {
-        val km = (state.liveDistanceMeters / 1000.0).coerceAtLeast(0.0)
+        val unitSys = resolveUnitSystem(context)
+        val distLabel = UiFormatters.formatDistanceShort(context, state.liveDistanceMeters, unitSys)
         return when (state.phase) {
             RideStateMachine.Phase.RECORDING -> {
                 val sep = context.getString(R.string.notif_part_sep)
                 val altPart = if (state.liveMaxAltM > 1.0) {
-                    context.getString(R.string.notif_recording_alt_part, state.liveMaxAltM.toInt())
+                    val altVal = UiFormatters.metersToElevationValue(state.liveMaxAltM, unitSys)
+                    when (unitSys) {
+                        DistanceUnitSystem.METRIC -> context.getString(R.string.notif_recording_alt_part, altVal)
+                        DistanceUnitSystem.IMPERIAL -> context.getString(R.string.notif_recording_alt_part_ft, altVal)
+                    }
                 } else {
                     null
                 }
@@ -526,17 +554,18 @@ object LiveNotificationHelper {
                     context.getString(R.string.notif_recording_action_hint)
                 }
                 val secondary = listOfNotNull(altPart, actionOrBt).joinToString(sep)
-                context.getString(R.string.notif_recording_title, km) to secondary
+                context.getString(R.string.notif_recording_title, distLabel) to secondary
             }
 
             RideStateMachine.Phase.PAUSED -> {
-                context.getString(R.string.notif_paused_title, km) to
+                context.getString(R.string.notif_paused_title, distLabel) to
                     context.getString(R.string.notif_paused_text)
             }
 
             RideStateMachine.Phase.CANDIDATE -> {
+                val dispLabel = UiFormatters.formatDisplacement(context, state.candidateMeters, unitSys)
                 context.getString(R.string.notif_candidate_title) to
-                    context.getString(R.string.notif_candidate_text, state.candidateMeters.toInt())
+                    context.getString(R.string.notif_candidate_text, dispLabel)
             }
 
             RideStateMachine.Phase.IDLE -> {

@@ -118,7 +118,7 @@ fun ExpandableStatusCapsule(
     )
 
     val needsPerms = !permSnapshot.canTrackPassively || !permSnapshot.canScanGalleryWithGps
-    val kmStr = UiFormatters.formatMetersAsKm(runtime.liveDistanceMeters)
+    val distStr = formatDistanceLongFromMeters(runtime.liveDistanceMeters)
 
     val presentation = when {
         needsPerms && !runtime.isServiceRunning ->
@@ -143,7 +143,7 @@ fun ExpandableStatusCapsule(
             StatusCapsulePresentation(
                 color = palette.accent,
                 pulse = true,
-                title = stringResource(R.string.hud_recording_title, kmStr),
+                title = stringResource(R.string.hud_recording_title, distStr),
                 subtitle = "$baseSub$songSub"
             )
         }
@@ -152,7 +152,7 @@ fun ExpandableStatusCapsule(
             StatusCapsulePresentation(
                 color = palette.statusWarning,
                 pulse = false,
-                title = stringResource(R.string.hud_paused_title, kmStr),
+                title = stringResource(R.string.hud_paused_title, distStr),
                 subtitle = stringResource(R.string.hud_paused_sub)
             )
 
@@ -161,7 +161,10 @@ fun ExpandableStatusCapsule(
                 color = palette.statusWarning,
                 pulse = true,
                 title = stringResource(R.string.hud_candidate_title),
-                subtitle = stringResource(R.string.hud_candidate_sub, runtime.candidateMeters.toInt())
+                subtitle = stringResource(
+                    R.string.hud_candidate_sub,
+                    formatDisplacementShort(runtime.candidateMeters)
+                )
             )
 
         !runtime.isServiceRunning ->

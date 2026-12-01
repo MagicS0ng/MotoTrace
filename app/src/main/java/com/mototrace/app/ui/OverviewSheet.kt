@@ -93,7 +93,7 @@ fun PeekSummaryContent(
         ) {
             if (replayTitle != null) {
                 val sep = stringResource(R.string.notif_part_sep)
-                val altText = stringResource(R.string.fmt_max_altitude, heroAlt.toInt())
+                val altText = formatMaxAltitude(heroAlt.toDouble())
                 HeroMileageSummary(
                     heroKm = heroKm,
                     subtitle = "$replayTitle$sep$altText",
@@ -141,8 +141,8 @@ fun PeekSummaryContent(
                 Text(
                     text = stringResource(
                         R.string.peek_selected_meta,
-                        UiFormatters.formatKmValue(heroKm),
-                        heroAlt.toInt()
+                        formatDistanceLongFromKm(heroKm.toDouble()),
+                        formatMaxAltitude(heroAlt.toDouble())
                     ),
                     style = TabularStyle,
                     fontSize = 12.sp,
@@ -197,10 +197,11 @@ fun PeekSummaryContent(
                     }
                 }
             } else {
+                val maxAltLabel = formatMaxAltitude(heroAlt.toDouble())
                 val subtitle = if (isRecordingOrPaused) {
-                    stringResource(R.string.hero_sub_recording, heroAlt.toInt())
+                    stringResource(R.string.hero_sub_recording, maxAltLabel)
                 } else {
-                    stringResource(R.string.hero_sub_overview, ridesCount, heroAlt.toInt())
+                    stringResource(R.string.hero_sub_overview, ridesCount, maxAltLabel)
                 }
                 HeroMileageSummary(
                     heroKm = heroKm,
@@ -269,6 +270,7 @@ fun OverviewSheetContent(
     onRescanPhotos: (Long) -> Unit,
     onRenameRide: (RideEntity) -> Unit,
     onExportGpx: (Long) -> Unit,
+    onBatchExport: () -> Unit = {},
     onMergePrevious: (Long) -> Unit,
     onDeleteRide: (Long) -> Unit
 ) {
@@ -283,7 +285,7 @@ fun OverviewSheetContent(
             val targetIdx = rides.indexOfFirst { it.id == viewportFocusedRideId }
             if (targetIdx >= 0) {
                 runCatching {
-                    rideListState.animateScrollToItem(targetIdx)
+                    rideListState.animateScrollToItem(targetIdx + 1)
                 }
             }
         }
@@ -299,10 +301,11 @@ fun OverviewSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val maxAltLabel = formatMaxAltitude(heroAlt.toDouble())
             val subtitle = if (isRecordingOrPaused) {
-                stringResource(R.string.hero_sub_recording, heroAlt.toInt())
+                stringResource(R.string.hero_sub_recording, maxAltLabel)
             } else {
-                stringResource(R.string.hero_sub_overview, rides.size, heroAlt.toInt())
+                stringResource(R.string.hero_sub_overview, rides.size, maxAltLabel)
             }
             HeroMileageSummary(
                 heroKm = heroKm,
@@ -346,6 +349,26 @@ fun OverviewSheetContent(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        item(key = "batch_export_bar") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                MotoPillButton(
+                                    label = stringResource(R.string.overview_action_batch_export),
+                                    leadingIcon = Icons.Rounded.FileDownload,
+                                    leadingIconSize = 14.dp,
+                                    containerColor = palette.cardSurface,
+                                    contentColor = palette.textSecondary,
+                                    fontSize = 11.5.sp,
+                                    horizontalPadding = 12.dp,
+                                    verticalPadding = 5.dp,
+                                    haptic = HapticKind.CLICK,
+                                    onClick = onBatchExport
+                                )
+                            }
+                        }
                         items(rides, key = { it.id }) { ride ->
                             val ridePhotos = groupedPhotos[ride.id].orEmpty()
                             val ridePts = groupedPoints[ride.id].orEmpty()
@@ -438,7 +461,7 @@ private fun TripOverviewCard(
     val metaLine = listOfNotNull(
         formatShortDate(ride.startTimeMs),
         durLabel,
-        if (ride.maxAltitudeM > 1.0) stringResource(R.string.fmt_altitude_compact, ride.maxAltitudeM.toInt()) else null,
+        if (ride.maxAltitudeM > 1.0) formatAltitudeCompact(ride.maxAltitudeM) else null,
         if (musicCount > 0) stringResource(R.string.fmt_music_count_compact, musicCount) else null
     ).joinToString(sep)
 
@@ -520,10 +543,7 @@ private fun TripOverviewCard(
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = stringResource(
-                            R.string.fmt_km_short,
-                            UiFormatters.formatMetersAsKm(ride.distanceMeters)
-                        ),
+                        text = formatDistanceShortFromMeters(ride.distanceMeters),
                         style = motoNumericStyle(),
                         fontSize = if (style.isPixel) 11.5.sp else 15.sp,
                         fontWeight = FontWeight.Bold,
@@ -771,7 +791,7 @@ private fun GalleryPhotoTile(
             )
             photo.altitudeM?.let { alt ->
                 Text(
-                    text = stringResource(R.string.fmt_altitude_short, alt.toInt()),
+                    text = formatAltitudeShort(alt),
                     style = motoNumericStyle(),
                     fontSize = if (style.isPixel) 9.5.sp else 11.sp,
                     fontWeight = FontWeight.Medium,

@@ -1,0 +1,289 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MotoTrace</string>
+
+    <!-- Common Actions & Units -->
+    <string name="common_cancel">取消</string>
+    <string name="common_save">保存</string>
+    <string name="common_done">完成</string>
+    <string name="common_close">关闭</string>
+    <string name="common_all">全部</string>
+    <string name="common_more_actions">更多操作</string>
+    <string name="common_list_sep">、</string>
+    <string name="unit_km">公里</string>
+    <string name="unit_mi">英里</string>
+    <string name="fmt_km_short">%1$s km</string>
+    <string name="fmt_mi_short">%1$s mi</string>
+    <string name="fmt_distance_long_km">%1$s 公里</string>
+    <string name="fmt_distance_long_mi">%1$s 英里</string>
+    <string name="fmt_displacement_m">%1$d 米</string>
+    <string name="fmt_displacement_ft">%1$d 英尺</string>
+    <string name="fmt_music_count_compact">♪ %1$d</string>
+    <string name="fmt_altitude_short">%1$dm</string>
+    <string name="fmt_altitude_short_ft">%1$dft</string>
+    <string name="fmt_altitude_long">海拔 %1$d 米</string>
+    <string name="fmt_altitude_long_ft">海拔 %1$d 英尺</string>
+    <string name="fmt_altitude_compact">海拔 %1$dm</string>
+    <string name="fmt_altitude_compact_ft">海拔 %1$dft</string>
+    <string name="fmt_max_altitude">最高海拔 %1$d 米</string>
+    <string name="fmt_max_altitude_ft">最高海拔 %1$d 英尺</string>
+    <string name="fmt_date_card">MM月dd日 HH:mm</string>
+    <string name="fmt_date_short">MM.dd HH:mm</string>
+    <string name="fmt_time_clock">HH:mm</string>
+    <string name="fmt_date_lightbox">yyyy.MM.dd  HH:mm</string>
+    <string name="fmt_duration_hm">%1$d小时%2$d分</string>
+    <string name="fmt_duration_h">%1$d小时</string>
+    <string name="fmt_duration_m">%1$d分钟</string>
+    <string name="fmt_duration_under_min">不足1分钟</string>
+
+    <!-- Theme, Units & Map Presets -->
+    <string name="theme_mode_system">跟随系统</string>
+    <string name="theme_mode_light">浅色</string>
+    <string name="theme_mode_dark">深色</string>
+    <string name="theme_mode_pixel">像素</string>
+    <string name="unit_mode_auto">跟随地区</string>
+    <string name="unit_mode_metric">公制 (公里)</string>
+    <string name="unit_mode_imperial">英制 (英里)</string>
+    <string name="pixel_easter_egg_hud_tag">8-BIT</string>
+    <string name="pixel_easter_egg_player_badge">1P PLAY</string>
+    <string name="pixel_easter_egg_demo_title">像素示范赛道</string>
+    <string name="map_preset_auto">跟随外观</string>
+    <string name="map_preset_dark">暗夜矢量</string>
+    <string name="map_preset_liberty">立体地形</string>
+    <string name="map_preset_satellite">高清卫星</string>
+    <string name="map_preset_pixel_terrain">像素地貌</string>
+    <string name="map_preset_positron">极简浅色</string>
+    <string name="map_preset_road">国内详图</string>
+    <string name="map_preset_custom">自定义源</string>
+
+    <!-- Live Ride & Standby Notification Strings -->
+    <string name="notif_channel_live_name">实时骑行实况</string>
+    <string name="notif_channel_live_desc">在锁屏实况栏与状态栏胶囊显示实时骑行里程与用时，支持快捷暂停或保存</string>
+    <string name="notif_channel_name">后台待机监听</string>
+    <string name="notif_channel_desc">日常静默待机监听出发状态，零打扰归档骑行轨迹与沿途照片</string>
+
+    <string name="notif_chip_km_decimal">%1$.1fkm</string>
+    <string name="notif_chip_km_int">%1$dkm</string>
+    <string name="notif_chip_km_max">9999km</string>
+    <string name="notif_chip_mi_decimal">%1$.1fmi</string>
+    <string name="notif_chip_mi_int">%1$dmi</string>
+    <string name="notif_chip_mi_max">9999mi</string>
+    <string name="notif_chip_paused">已暂停</string>
+
+    <string name="notif_recording_title">骑行记录 · %1$s</string>
+    <string name="notif_recording_alt_part">最高海拔 %1$dm</string>
+    <string name="notif_recording_alt_part_ft">最高海拔 %1$dft</string>
+    <string name="notif_recording_bt_part">蓝牙耳机已连</string>
+    <string name="notif_recording_action_hint">点击可暂停或保存</string>
+    <string name="notif_part_sep">" · "</string>
+
+    <string name="notif_paused_title">已暂停 · %1$s</string>
+    <string name="notif_paused_text">继续骑行自动恢复 · 点击可继续或保存</string>
+
+    <string name="notif_candidate_title">正在确认骑行状态…</string>
+    <string name="notif_candidate_text">已移动 %1$s · 确认后自动补齐起点</string>
+
+    <string name="notif_idle_bt_connected_title">耳机已就绪 · 待机未开录</string>
+    <string name="notif_idle_bt_connected_text">检测到持续骑行移动后自动开始记录</string>
+    <string name="notif_idle_bt_exclusive_title">MotoTrace 待机 · 仅蓝牙耳机触发</string>
+    <string name="notif_idle_bt_exclusive_text">其他被动检测已关闭，连接选定蓝牙耳机出发才记录</string>
+    <string name="notif_idle_title">MotoTrace 待机监听中</string>
+    <string name="notif_idle_text">开启地图导航出发后自动记录 · 点击可手动开始</string>
+
+    <string name="notif_action_pause">暂停记录</string>
+    <string name="notif_action_resume">继续记录</string>
+    <string name="notif_action_finish">结束保存</string>
+    <string name="notif_action_manual_start">开始记录</string>
+    <string name="notif_action_stop">停止待机</string>
+    <string name="default_ride_title_fmt">骑行行程 %1$s</string>
+
+    <!-- Top HUD & Map Controls -->
+    <string name="cd_switch_map_style">切换地图样式</string>
+    <string name="cd_open_settings">设置</string>
+    <string name="cd_center_route">居中路线</string>
+    <string name="cd_toggle_map_photos">沿途照片标记</string>
+    <string name="toast_map_style_changed">地图样式：%1$s</string>
+
+    <!-- HUD Status Capsule Strings -->
+    <string name="hud_perm_precise_title">请开启精确定位</string>
+    <string name="hud_perm_enable_title">开启定位以自动记录</string>
+    <string name="hud_perm_sub">授权精确定位与照片位置读取后，骑车出发即可自动生成轨迹与沿途相册</string>
+    <string name="hud_recording_title">正在记录 · %1$s</string>
+    <string name="hud_recording_sub_bt">头盔耳机已连接 · 途中拍照将自动标记在路线对应弯道</string>
+    <string name="hud_recording_sub">途中拍照将自动标记在路线对应弯道</string>
+    <string name="hud_recording_now_playing">♪ 正在听：%1$s</string>
+    <string name="hud_paused_title">已暂停 · %1$s</string>
+    <string name="hud_paused_sub">继续骑行将自动恢复记录，也可立即结束保存</string>
+    <string name="hud_candidate_title">正在确认骑行…</string>
+    <string name="hud_candidate_sub">已移动 %1$s，确认出发后将自动补齐起点</string>
+    <string name="hud_stopped_title">自动记录已暂停</string>
+    <string name="hud_stopped_sub">开启后骑车出发自动记录轨迹，日常待机几乎不耗电</string>
+    <string name="hud_standby_bt_ready_title">待机就绪 · 耳机已连</string>
+    <string name="hud_standby_bt_ready_sub">已连接「%1$s」，持续骑行移动后才会开始记录</string>
+    <string name="hud_standby_bt_default_name">蓝牙耳机</string>
+    <string name="hud_standby_bt_waiting_title">待机中 · 等待蓝牙耳机</string>
+    <string name="hud_standby_bt_waiting_sub">已关闭其他被动检测防误触，连接选定耳机出发才记录</string>
+    <string name="hud_standby_bt_unset_sub">请先在设置中勾选蓝牙耳机，连接该耳机出发才自动记录</string>
+    <string name="hud_standby_passive_title">待机监听中</string>
+    <string name="hud_standby_passive_sub">开启地图导航出发后自动记录 · 也可随时手动开始</string>
+    <string name="hud_action_grant_perm">立即授权</string>
+    <string name="hud_action_grant_photo_perm">补全相册权限</string>
+    <string name="hud_action_pause_standby">暂停自动记录</string>
+    <string name="hud_action_enable_standby">开启自动记录</string>
+
+    <!-- Sheet Overview & Peek -->
+    <string name="hero_sub_recording">正在记录本次行程 · %1$s</string>
+    <string name="hero_sub_overview">共 %1$d 段行程 · %2$s</string>
+    <string name="peek_selected_meta">%1$s · %2$s · 滑动地图同步海拔</string>
+    <string name="peek_viewport_ride">视野轨迹：%1$s ›</string>
+    <string name="action_resume_short">继续</string>
+    <string name="tab_recent_rides">最近行程 (%1$d)</string>
+    <string name="tab_route_photos">途经相册 (%1$d)</string>
+    <string name="overview_action_batch_export">批量导出</string>
+    <string name="empty_rides_title">还没有行程记录</string>
+    <string name="empty_rides_sub">骑车出发即自动生成轨迹，途中拍下的照片也会自动归档到对应弯道</string>
+    <string name="empty_photos_title">暂未关联途经照片</string>
+    <string name="empty_photos_sub">骑行途中用手机相机拍照，可自动匹配时间与定位钉在路线对应位置</string>
+    <string name="empty_photos_action">一键扫描关联全部行程照片</string>
+    <string name="ride_status_recording">记录中</string>
+    <string name="ride_status_paused">已暂停</string>
+    <string name="cd_ride_actions">行程操作</string>
+
+    <!-- Ride Detail, Elevation & Soundtrack -->
+    <string name="detail_back_all_rides">全部行程</string>
+    <string name="detail_action_export_gpx">导出 GPX</string>
+    <string name="detail_meta_duration">用时 %1$s</string>
+    <string name="detail_photos_header">沿途拍摄 (%1$d)</string>
+    <string name="detail_photos_rescan">扫描相册更新</string>
+    <string name="detail_photos_empty">暂未发现该时间段内的照片 · 点击重新扫描相册</string>
+    <string name="elevation_label">海拔记录</string>
+    <string name="elevation_insufficient">轨迹点较少，暂无曲线</string>
+    <string name="elevation_scrub_distance">距起点 %1$s</string>
+    <string name="elevation_hint">海拔起伏 · 滑动曲线或拖动地图同步弯道</string>
+    <string name="elevation_range">%1$dm – %2$dm</string>
+    <string name="elevation_range_ft">%1$dft – %2$dft</string>
+    <string name="soundtrack_strip_hint">沿途记录 %1$d 段旋律 · 滑动曲线还原当时在听</string>
+    <string name="soundtrack_strip_playing">当时在听：%1$s</string>
+    <string name="soundtrack_strip_playing_loop">当时在听：%1$s (循环 %2$d 次)</string>
+    <string name="soundtrack_strip_silent">该路段未播放音乐</string>
+    <string name="soundtrack_header">沿途歌单 (%1$d)</string>
+    <string name="cd_collapse_soundtrack">收起歌单</string>
+    <string name="cd_expand_soundtrack">展开歌单</string>
+    <string name="soundtrack_loop_badge">循环 %1$d 次</string>
+    <string name="cd_locate_song_segment">定位播放路段</string>
+
+    <!-- Ride Menu & Dialogs -->
+    <string name="menu_rescan_photos">扫描沿途照片</string>
+    <string name="menu_rename_ride">重命名行程</string>
+    <string name="menu_export_gpx">导出 GPX 轨迹</string>
+    <string name="menu_merge_previous">合并至上一段行程</string>
+    <string name="menu_delete_ride">删除该行程</string>
+    <string name="dialog_rename_title">重命名行程</string>
+    <string name="dialog_rename_placeholder">输入行程名称</string>
+
+    <!-- Single & Batch Export Dialogs -->
+    <string name="export_single_dialog_title">导出行程 GPX</string>
+    <string name="export_single_dialog_sub">标准 GPX 1.1 轨迹格式，包含海拔曲线、沿途照片航点与当时播放歌单记录。</string>
+    <string name="export_action_save_device">保存到手机</string>
+    <string name="export_action_share">直接分享</string>
+    <string name="export_batch_dialog_title">批量导出行程</string>
+    <string name="export_batch_dialog_sub">将所选行程打包为 ZIP 压缩包，内含各段独立 GPX 1.1 轨迹文件与 CSV 统计汇总表。</string>
+    <string name="export_batch_selected_fmt">已选 %1$d / %2$d 段</string>
+    <string name="export_batch_select_all">全选</string>
+    <string name="export_batch_clear_all">清空</string>
+    <string name="export_batch_busy">打包中…</string>
+
+    <!-- Photo Lightbox -->
+    <string name="lightbox_counter">%1$d / %2$d</string>
+    <string name="lightbox_source_interpolated">轨迹时间匹配</string>
+    <string name="lightbox_source_exif">原图定位</string>
+    <string name="lightbox_locate_on_map">在地图弯道中定位</string>
+
+    <!-- Settings Sheet -->
+    <string name="settings_title">设置</string>
+    <string name="settings_section_theme">外观主题</string>
+    <string name="settings_section_units">里程与海拔单位</string>
+    <string name="settings_units_auto_hint_metric">当前跟随手机地区：公制（公里、米）</string>
+    <string name="settings_units_auto_hint_imperial">当前跟随手机地区：英制（英里、英尺）</string>
+    <string name="settings_section_map_style">地图样式</string>
+    <string name="settings_custom_url_label">自定义矢量 style.json 或 {z}/{x}/{y} 瓦片地址</string>
+    <string name="settings_custom_url_placeholder">https://…/style.json 或 …/tile/{z}/{x}/{y}.png</string>
+    <string name="settings_custom_gcj02">使用国内 GCJ-02 坐标校准</string>
+    <string name="settings_section_data_export">行程数据导出</string>
+    <string name="settings_export_title">批量导出行程包</string>
+    <string name="settings_export_sub_fmt">共 %1$d 段行程 · 含 GPX 轨迹、照片与歌单航点及 CSV 汇总表</string>
+    <string name="settings_export_empty_sub">暂无可导出的行程记录</string>
+    <string name="settings_export_action">导出 ZIP</string>
+    <string name="settings_section_auto_record">自动记录偏好</string>
+
+    <string name="settings_bt_exclusive_title">蓝牙耳机专属识别</string>
+    <string name="settings_bt_exclusive_sub_on">已关闭其他被动检测；仅连接选定耳机并持续骑行才记录，杜绝打车误触</string>
+    <string name="settings_bt_exclusive_sub_off">关闭后可跟随地图导航触发记录，也可随时手动开始</string>
+    <string name="settings_bt_select_empty_hint">请勾选您的头盔/骑行蓝牙耳机，未勾选前不会自动触发记录</string>
+    <string name="settings_bt_perm_hint">授权后可勾选已配对的头盔蓝牙耳机</string>
+    <string name="settings_bt_read_devices">读取设备</string>
+    <string name="settings_bt_saved_when_off">已记住 %1$d 台头盔耳机（开启系统蓝牙后可修改）</string>
+    <string name="settings_bt_empty_paired">暂未发现已配对蓝牙设备，请先开启蓝牙并配对头盔耳机</string>
+    <string name="settings_bt_saved_summary">已记住 %1$d 台头盔设备</string>
+    <string name="settings_bt_select_placeholder">选择头盔蓝牙耳机</string>
+    <string name="settings_bt_connected">已连接</string>
+    <string name="settings_bt_connected_multi">已连接 · %1$d台</string>
+    <string name="settings_bt_selected_count">已选 %1$d 台</string>
+    <string name="settings_bt_total_count">共 %1$d 台</string>
+    <string name="cd_collapse_bt_list">收起设备列表</string>
+    <string name="cd_expand_bt_list">展开设备列表</string>
+    <string name="settings_bt_show_other">显示其他非耳机设备（%1$d 台）</string>
+
+    <string name="settings_nav_assist_title">开启地图导航时自动记录</string>
+    <string name="settings_nav_assist_sub">检测到地图导航播报并持续骑行后自动开录，复用导航定位零额外耗电</string>
+    <string name="settings_nav_usage_hint">若导航习惯全程静音，可授权增强后台识别</string>
+    <string name="settings_action_authorize">去授权</string>
+
+    <string name="settings_music_memory_title">记录骑行途中听的歌</string>
+    <string name="settings_music_memory_sub_fmt">自动记下播放满 %1$d 秒的曲目，回顾轨迹与照片时还原当时旋律</string>
+    <string name="settings_music_perm_hint">授权读取系统媒体状态后，自动识别骑行时播放的音乐</string>
+
+    <string name="settings_live_notif_title">锁屏与状态栏实况胶囊</string>
+    <string name="settings_live_notif_ready_sub">骑行开录后将在状态栏胶囊与锁屏实况栏实时显示里程</string>
+    <string name="settings_live_notif_need_perm_sub">请先开启通知权限，以便在骑行时展示实时里程与快捷操作</string>
+    <string name="settings_live_notif_need_promo_sub">系统已限制本应用的实况展示，开启后可在状态栏与锁屏实况栏显示</string>
+    <string name="settings_live_capsule_dev_hint">若仅通知栏有实时卡片而未出现顶部胶囊，请在开发者选项开启「所有应用的实时通知」</string>
+    <string name="settings_action_open_dev_options">开发者选项</string>
+    <string name="settings_status_enabled">已开启 ✓</string>
+    <string name="settings_action_enable">去开启</string>
+
+    <string name="settings_battery_title">锁屏与后台运行权限</string>
+    <string name="settings_battery_sub_on">已加入系统省电白名单，锁屏不会中断记录</string>
+    <string name="settings_battery_sub_off">建议开启，避免手机锁屏后中断轨迹记录</string>
+
+    <string name="settings_map_cache_title_fmt">地图瓦片缓存 · %1$s</string>
+    <string name="settings_map_cache_sub_fmt">自动滚动上限 %1$s，清理不影响任何骑行轨迹与照片</string>
+    <string name="settings_map_cache_clear">清理</string>
+    <string name="settings_map_cache_clearing">清理中…</string>
+    <string name="settings_map_cache_clean">很干净</string>
+
+    <string name="settings_diag_log_title_fmt">诊断验证日志 · %1$s</string>
+    <string name="settings_diag_log_sub">记录蓝牙与导航门控及实况通知状态，验证后可一键导出排查</string>
+    <string name="settings_diag_action_export">导出日志</string>
+    <string name="settings_diag_action_exporting">导出中…</string>
+    <string name="settings_diag_action_clear">清空</string>
+    <string name="share_diag_log_title">导出 MotoTrace 诊断日志</string>
+    <string name="toast_diag_log_cleared">已清空诊断日志</string>
+    <string name="toast_diag_export_failed">导出诊断日志失败</string>
+
+    <string name="bt_suspect_dialog_title">确认蓝牙设备</string>
+    <string name="bt_suspect_dialog_message">「%1$s」看起来不是头盔蓝牙耳机，确定将它作为骑行识别设备吗？</string>
+    <string name="bt_suspect_dialog_confirm">确认选择</string>
+
+    <!-- Feedback & Export -->
+    <string name="toast_photos_synced">已整理 %1$d 张沿途照片</string>
+    <string name="toast_ride_deleted">已删除该段行程</string>
+    <string name="toast_ride_merged">已合并至「%1$s」</string>
+    <string name="toast_no_adjacent_ride">没有可合并的相邻历史行程</string>
+    <string name="toast_export_saved">已保存：%1$s</string>
+    <string name="toast_export_batch_saved">已导出 %1$d 段行程至 %2$s</string>
+    <string name="toast_export_failed">导出失败，请重试</string>
+    <string name="toast_export_empty_selection">请至少勾选一段行程</string>
+    <string name="share_gpx_title">分享 GPX 轨迹文件</string>
+    <string name="share_zip_title">分享行程归档包 (ZIP)</string>
+</resources>

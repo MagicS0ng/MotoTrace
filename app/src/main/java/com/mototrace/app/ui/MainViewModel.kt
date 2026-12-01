@@ -194,9 +194,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun exportGpx(rideId: Long) {
+    fun exportGpx(rideId: Long, onFinished: (() -> Unit)? = null) {
         viewModelScope.launch {
-            RideExporter.exportRideGpxAndShare(getApplication(), dao, rideId)
+            val app = getApplication<Application>()
+            val ok = RideExporter.exportRideGpxAndShare(app, dao, rideId)
+            if (!ok) {
+                _toastMessage.tryEmit(app.getString(R.string.toast_export_failed))
+            }
+            onFinished?.invoke()
+        }
+    }
+
+    fun saveSingleGpxToUri(
+        rideId: Long,
+        targetUri: android.net.Uri,
+        displayName: String,
+        onFinished: (() -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val ok = RideExporter.writeSingleGpxToUri(app, dao, rideId, targetUri)
+            if (ok) {
+                _toastMessage.tryEmit(app.getString(R.string.toast_export_saved, displayName))
+            } else {
+                _toastMessage.tryEmit(app.getString(R.string.toast_export_failed))
+            }
+            onFinished?.invoke()
+        }
+    }
+
+    fun shareBatchZip(rideIds: List<Long>, onFinished: (() -> Unit)? = null) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val count = RideExporter.exportBatchZipAndShare(app, dao, rideIds)
+            if (count <= 0) {
+                _toastMessage.tryEmit(app.getString(R.string.toast_export_failed))
+            }
+            onFinished?.invoke()
+        }
+    }
+
+    fun saveBatchZipToUri(
+        rideIds: List<Long>,
+        targetUri: android.net.Uri,
+        displayName: String,
+        onFinished: (() -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val count = RideExporter.writeBatchZipToUri(app, dao, rideIds, targetUri)
+            if (count > 0) {
+                _toastMessage.tryEmit(app.getString(R.string.toast_export_batch_saved, count, displayName))
+            } else {
+                _toastMessage.tryEmit(app.getString(R.string.toast_export_failed))
+            }
+            onFinished?.invoke()
         }
     }
 }

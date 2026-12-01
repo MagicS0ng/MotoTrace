@@ -3,19 +3,26 @@ package com.mototrace.app.ui
 import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import com.mototrace.app.R
 import com.mototrace.app.data.AppThemeMode
 import com.mototrace.app.data.BuiltinMapPreset
+import com.mototrace.app.data.DistanceUnitMode
+import com.mototrace.app.data.DistanceUnitSystem
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 val TabularStyle = TextStyle(fontFeatureSettings = "tnum")
+
+val LocalUnitSystem = compositionLocalOf { DistanceUnitSystem.METRIC }
 
 @get:StringRes
 val AppThemeMode.labelRes: Int
@@ -24,6 +31,14 @@ val AppThemeMode.labelRes: Int
         AppThemeMode.LIGHT -> R.string.theme_mode_light
         AppThemeMode.DARK -> R.string.theme_mode_dark
         AppThemeMode.PIXEL -> R.string.theme_mode_pixel
+    }
+
+@get:StringRes
+val DistanceUnitMode.labelRes: Int
+    get() = when (this) {
+        DistanceUnitMode.AUTO -> R.string.unit_mode_auto
+        DistanceUnitMode.METRIC -> R.string.unit_mode_metric
+        DistanceUnitMode.IMPERIAL -> R.string.unit_mode_imperial
     }
 
 @get:StringRes
@@ -40,12 +55,21 @@ val BuiltinMapPreset.shortTitleRes: Int
     }
 
 object UiFormatters {
+    const val METERS_PER_KM = 1_000.0
+    const val METERS_PER_MILE = 1_609.344
+    const val FEET_PER_METER = 3.280839895013123
+
     private val formatterCache = ConcurrentHashMap<String, DateTimeFormatter>()
 
-    fun formatTimestamp(pattern: String, epochMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
-        val key = "$pattern|${zoneId.id}"
+    fun formatTimestamp(
+        pattern: String,
+        epochMs: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault()
+    ): String {
+        val key = "$pattern|${zoneId.id}|${locale.toLanguageTag()}"
         val formatter = formatterCache.computeIfAbsent(key) {
-            DateTimeFormatter.ofPattern(pattern).withZone(zoneId)
+            DateTimeFormatter.ofPattern(pattern, locale).withZone(zoneId)
         }
         return formatter.format(Instant.ofEpochMilli(epochMs))
     }
@@ -54,7 +78,66 @@ object UiFormatters {
 
     fun formatKmValue(km: Float): String = formatKmValue(km.toDouble())
 
-    fun formatMetersAsKm(meters: Double): String = formatKmValue(meters / 1000.0)
+    fun formatMetersAsKm(meters: Double): String = formatKmValue(meters / METERS_PER_KM)
+
+    fun metersToMajorDistance(meters: Double, unitSystem: DistanceUnitSystem): Double {
+        val clamped = meters.coerceAtLeast(0.0)
+        return when (unitSystem) {
+            DistanceUnitSystem.METRIC -> clamped / METERS_PER_KM
+            DistanceUnitSystem.IMPERIAL -> clamped / METERS_PER_MILE
+        }
+    }
+
+    fun kmToMajorDistance(km: Double, unitSystem: DistanceUnitSystem): Double {
+        val clamped = km.coerceAtLeast(0.0)
+        return when (unitSystem) {
+            DistanceUnitSystem.METRIC -> clamped
+            DistanceUnitSystem.IMPERIAL -> clamped * (METERS_PER_KM / METERS_PER_MILE)
+        }
+    }
+
+    fun formatMajorDistanceFromMeters(meters: Double, unitSystem: DistanceUnitSystem): String =
+        String.format(Locale.US, "%.1f", metersToMajorDistance(meters, unitSystem))
+
+    fun formatMajorDistanceFromKm(km: Double, unitSystem: DistanceUnitSystem): String =
+        String.format(Locale.US, "%.1f", kmToMajorDistance(km, unitSystem))
+
+    fun metersToElevationValue(meters: Double, unitSystem: DistanceUnitSystem): Int = when (unitSystem) {
+        DistanceUnitSystem.METRIC -> meters.roundToInt()
+        DistanceUnitSystem.IMPERIAL -> (meters * FEET_PER_METER).roundToInt()
+    }
+
+    fun formatDistanceShort(context: Context, meters: Double, unitSystem: DistanceUnitSystem): String {
+        val num = formatMajorDistanceFromMeters(meters, unitSystem)
+        return when (unitSystem) {
+            DistanceUnitSystem.METRIC -> context.getString(R.string.fmt_km_short, num)
+            DistanceUnitSystem.IMPERIAL -> context.getString(R.string.fmt_mi_short, num)
+        }
+    }
+
+    fun formatDistanceLong(context: Context, meters: Double, unitSystem: DistanceUnitSystem): String {
+        val num = formatMajorDistanceFromMeters(meters, unitSystem)
+        return when (unitSystem) {
+            DistanceUnitSystem.METRIC -> context.getString(R.string.fmt_distance_long_km, num)
+            DistanceUnitSystem.IMPERIAL -> context.getString(R.string.fmt_distance_long_mi, num)
+        }
+    }
+
+    fun formatDisplacement(context: Context, meters: Double, unitSystem: DistanceUnitSystem): String {
+        val value = metersToElevationValue(meters.coerceAtLeast(0.0), unitSystem)
+        return when (unitSystem) {
+            DistanceUnitSystem.METRIC -> context.getString(R.string.fmt_displacement_m, value)
+            DistanceUnitSystem.IMPERIAL -> context.getString(R.string.fmt_displacement_ft, value)
+        }
+    }
+
+    fun formatMaxAltitude(context: Context, meters: Double, unitSystem: DistanceUnitSystem): String {
+        val value = metersToElevationValue(meters, unitSystem)
+        return when (unitSystem) {
+            DistanceUnitSystem.METRIC -> context.getString(R.string.fmt_max_altitude, value)
+            DistanceUnitSystem.IMPERIAL -> context.getString(R.string.fmt_max_altitude_ft, value)
+        }
+    }
 
     fun formatHumanDuration(context: Context, durationMs: Long): String {
         val totalMin = (durationMs.coerceAtLeast(0L) / 60_000L).toInt()
@@ -75,24 +158,137 @@ object UiFormatters {
 }
 
 @Composable
+private fun currentComposeLocale(): Locale {
+    val config = LocalConfiguration.current
+    return config.locales[0] ?: Locale.getDefault()
+}
+
+@Composable
 fun formatCardDate(epochMs: Long): String =
-    UiFormatters.formatTimestamp(stringResource(R.string.fmt_date_card), epochMs)
+    UiFormatters.formatTimestamp(stringResource(R.string.fmt_date_card), epochMs, locale = currentComposeLocale())
 
 @Composable
 fun formatShortDate(epochMs: Long): String =
-    UiFormatters.formatTimestamp(stringResource(R.string.fmt_date_short), epochMs)
+    UiFormatters.formatTimestamp(stringResource(R.string.fmt_date_short), epochMs, locale = currentComposeLocale())
 
 @Composable
 fun formatClockTime(epochMs: Long): String =
-    UiFormatters.formatTimestamp(stringResource(R.string.fmt_time_clock), epochMs)
+    UiFormatters.formatTimestamp(stringResource(R.string.fmt_time_clock), epochMs, locale = currentComposeLocale())
 
 @Composable
 fun formatLightboxDate(epochMs: Long): String =
-    UiFormatters.formatTimestamp(stringResource(R.string.fmt_date_lightbox), epochMs)
+    UiFormatters.formatTimestamp(stringResource(R.string.fmt_date_lightbox), epochMs, locale = currentComposeLocale())
 
 @Composable
 fun formatHumanDuration(durationMs: Long): String =
     UiFormatters.formatHumanDuration(LocalContext.current, durationMs)
+
+@Composable
+fun majorDistanceUnitLabel(): String = when (LocalUnitSystem.current) {
+    DistanceUnitSystem.METRIC -> stringResource(R.string.unit_km)
+    DistanceUnitSystem.IMPERIAL -> stringResource(R.string.unit_mi)
+}
+
+@Composable
+fun formatDistanceShortFromMeters(meters: Double): String {
+    val sys = LocalUnitSystem.current
+    val num = UiFormatters.formatMajorDistanceFromMeters(meters, sys)
+    return when (sys) {
+        DistanceUnitSystem.METRIC -> stringResource(R.string.fmt_km_short, num)
+        DistanceUnitSystem.IMPERIAL -> stringResource(R.string.fmt_mi_short, num)
+    }
+}
+
+@Composable
+fun formatDistanceShortFromKm(km: Double): String {
+    val sys = LocalUnitSystem.current
+    val num = UiFormatters.formatMajorDistanceFromKm(km, sys)
+    return when (sys) {
+        DistanceUnitSystem.METRIC -> stringResource(R.string.fmt_km_short, num)
+        DistanceUnitSystem.IMPERIAL -> stringResource(R.string.fmt_mi_short, num)
+    }
+}
+
+@Composable
+fun formatDistanceLongFromMeters(meters: Double): String {
+    val sys = LocalUnitSystem.current
+    val num = UiFormatters.formatMajorDistanceFromMeters(meters, sys)
+    return when (sys) {
+        DistanceUnitSystem.METRIC -> stringResource(R.string.fmt_distance_long_km, num)
+        DistanceUnitSystem.IMPERIAL -> stringResource(R.string.fmt_distance_long_mi, num)
+    }
+}
+
+@Composable
+fun formatDistanceLongFromKm(km: Double): String {
+    val sys = LocalUnitSystem.current
+    val num = UiFormatters.formatMajorDistanceFromKm(km, sys)
+    return when (sys) {
+        DistanceUnitSystem.METRIC -> stringResource(R.string.fmt_distance_long_km, num)
+        DistanceUnitSystem.IMPERIAL -> stringResource(R.string.fmt_distance_long_mi, num)
+    }
+}
+
+@Composable
+fun formatDisplacementShort(meters: Double): String {
+    val sys = LocalUnitSystem.current
+    val v = UiFormatters.metersToElevationValue(meters.coerceAtLeast(0.0), sys)
+    return when (sys) {
+        DistanceUnitSystem.METRIC -> stringResource(R.string.fmt_displacement_m, v)
+        DistanceUnitSystem.IMPERIAL -> stringResource(R.string.fmt_displacement_ft, v)
+    }
+}
+
+@Composable
+fun formatAltitudeShort(meters: Double): String {
+    val sys = LocalUnitSystem.current
+    val v = UiFormatters.metersToElevationValue(meters, sys)
+    return when (sys) {
+        DistanceUnitSystem.METRIC -> stringResource(R.string.fmt_altitude_short, v)
+        DistanceUnitSystem.IMPERIAL -> stringResource(R.string.fmt_altitude_short_ft, v)
+    }
+}
+
+@Composable
+fun formatAltitudeCompact(meters: Double): String {
+    val sys = LocalUnitSystem.current
+    val v = UiFormatters.metersToElevationValue(meters, sys)
+    return when (sys) {
+        DistanceUnitSystem.METRIC -> stringResource(R.string.fmt_altitude_compact, v)
+        DistanceUnitSystem.IMPERIAL -> stringResource(R.string.fmt_altitude_compact_ft, v)
+    }
+}
+
+@Composable
+fun formatAltitudeLong(meters: Double): String {
+    val sys = LocalUnitSystem.current
+    val v = UiFormatters.metersToElevationValue(meters, sys)
+    return when (sys) {
+        DistanceUnitSystem.METRIC -> stringResource(R.string.fmt_altitude_long, v)
+        DistanceUnitSystem.IMPERIAL -> stringResource(R.string.fmt_altitude_long_ft, v)
+    }
+}
+
+@Composable
+fun formatMaxAltitude(meters: Double): String {
+    val sys = LocalUnitSystem.current
+    val v = UiFormatters.metersToElevationValue(meters, sys)
+    return when (sys) {
+        DistanceUnitSystem.METRIC -> stringResource(R.string.fmt_max_altitude, v)
+        DistanceUnitSystem.IMPERIAL -> stringResource(R.string.fmt_max_altitude_ft, v)
+    }
+}
+
+@Composable
+fun formatElevationRange(minMeters: Double, maxMeters: Double): String {
+    val sys = LocalUnitSystem.current
+    val minV = UiFormatters.metersToElevationValue(minMeters, sys)
+    val maxV = UiFormatters.metersToElevationValue(maxMeters, sys)
+    return when (sys) {
+        DistanceUnitSystem.METRIC -> stringResource(R.string.elevation_range, minV, maxV)
+        DistanceUnitSystem.IMPERIAL -> stringResource(R.string.elevation_range_ft, minV, maxV)
+    }
+}
 
 /**
  * Pure map viewport & locale label policy with zero city/country hardcoding.

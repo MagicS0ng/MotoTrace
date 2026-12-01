@@ -96,7 +96,7 @@ fun SelectedRideDetailContent(
         formatCardDate(ride.startTimeMs),
         stringResource(R.string.detail_meta_duration, durationLabel),
         if (ride.maxAltitudeM > 1.0) {
-            stringResource(R.string.fmt_max_altitude, ride.maxAltitudeM.toInt())
+            formatMaxAltitude(ride.maxAltitudeM)
         } else {
             null
         }
@@ -219,10 +219,7 @@ fun SelectedRideDetailContent(
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = stringResource(
-                            R.string.fmt_km_short,
-                            UiFormatters.formatMetersAsKm(ride.distanceMeters)
-                        ),
+                        text = formatDistanceShortFromMeters(ride.distanceMeters),
                         style = motoNumericStyle(),
                         fontSize = if (style.isPixel) 17.sp else 23.sp,
                         fontWeight = FontWeight.Bold,
@@ -360,7 +357,7 @@ fun SelectedRideDetailContent(
                                             .padding(horizontal = 5.dp, vertical = 2.dp)
                                     ) {
                                         Text(
-                                            text = stringResource(R.string.fmt_altitude_short, alt.toInt()),
+                                            text = formatAltitudeShort(alt),
                                             style = motoNumericStyle(),
                                             fontSize = if (style.isPixel) 9.sp else 10.sp,
                                             color = MotoOverlayColors.OnMediaPrimary
@@ -421,7 +418,7 @@ private fun ElevationProfileCard(
                 )
                 Text(
                     text = if (maxAltitudeM > 1.0) {
-                        stringResource(R.string.fmt_max_altitude, maxAltitudeM.toInt())
+                        formatMaxAltitude(maxAltitudeM)
                     } else {
                         stringResource(R.string.elevation_insufficient)
                     },
@@ -452,7 +449,7 @@ private fun ElevationProfileCard(
                         Text(
                             text = stringResource(
                                 R.string.elevation_scrub_distance,
-                                UiFormatters.formatKmValue(sample.distanceKm)
+                                formatDistanceShortFromKm(sample.distanceKm)
                             ),
                             style = TabularStyle,
                             fontSize = 12.5.sp,
@@ -460,7 +457,7 @@ private fun ElevationProfileCard(
                             color = routeColor
                         )
                         Text(
-                            text = stringResource(R.string.fmt_altitude_long, sample.altitudeM.toInt()),
+                            text = formatAltitudeLong(sample.altitudeM),
                             style = TabularStyle,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -473,7 +470,7 @@ private fun ElevationProfileCard(
                             color = palette.textSecondary
                         )
                         Text(
-                            text = stringResource(R.string.elevation_range, minAlt.toInt(), maxAlt.toInt()),
+                            text = formatElevationRange(minAlt, maxAlt),
                             style = motoNumericStyle(),
                             fontSize = if (style.isPixel) 10.sp else 12.sp,
                             color = palette.textMuted
@@ -939,7 +936,7 @@ private fun RideSoundtrackAccordion(
                                     }
 
                                     val altStr = seg.startAltitudeM?.let {
-                                        stringResource(R.string.fmt_altitude_compact, it.toInt())
+                                        formatAltitudeCompact(it)
                                     }
                                     val subParts = listOfNotNull(
                                         seg.artist.takeIf { it.isNotBlank() },

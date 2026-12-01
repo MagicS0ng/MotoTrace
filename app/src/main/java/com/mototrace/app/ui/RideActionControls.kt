@@ -60,7 +60,7 @@ fun HeroMileageSummary(
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                text = UiFormatters.formatKmValue(heroKm),
+                text = UiFormatters.formatMajorDistanceFromKm(heroKm.toDouble(), LocalUnitSystem.current),
                 style = motoNumericStyle(),
                 fontSize = when {
                     style.isPixel && compact -> 23.sp
@@ -73,7 +73,7 @@ fun HeroMileageSummary(
             )
             Spacer(Modifier.width(if (compact) 4.dp else 5.dp))
             Text(
-                text = stringResource(R.string.unit_km),
+                text = majorDistanceUnitLabel(),
                 fontSize = if (compact) 12.sp else 13.sp,
                 fontWeight = if (compact) FontWeight.Normal else FontWeight.Medium,
                 color = palette.textSecondary,

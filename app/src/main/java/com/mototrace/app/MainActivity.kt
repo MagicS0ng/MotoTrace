@@ -1,7 +1,9 @@
 package com.mototrace.app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -55,6 +58,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mototrace.app.compat.LiveNotificationHelper
 import com.mototrace.app.compat.PermissionCompatHelper
 import com.mototrace.app.data.AppThemeMode
+import com.mototrace.app.data.RideExporter
 import com.mototrace.app.data.db.RideEntity
 import com.mototrace.app.data.db.RidePhotoEntity
 import com.mototrace.app.domain.ElevationProfileInterpolator
@@ -119,42 +123,48 @@ class MainActivity : ComponentActivity() {
             val openTick by liveNotifOpenTick.collectAsStateWithLifecycle()
             var isLightboxOpen by remember { mutableStateOf(false) }
             var isMonochromeEasterEgg by remember { mutableStateOf(false) }
+            val currentLocale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+            val activeUnitSystem = remember(tileConfig.unitMode, currentLocale) {
+                tileConfig.unitMode.resolve(currentLocale)
+            }
 
-            MotoTraceTheme(
-                themeMode = tileConfig.themeMode,
-                isMonochromeGame = isMonochromeEasterEgg
-            ) {
-                val palette = MotoTheme.palette
-                val mapDark = !isMonochromeEasterEgg && tileConfig.isMapVisuallyDark(palette.isDark)
+            CompositionLocalProvider(LocalUnitSystem provides activeUnitSystem) {
+                MotoTraceTheme(
+                    themeMode = tileConfig.themeMode,
+                    isMonochromeGame = isMonochromeEasterEgg
+                ) {
+                    val palette = MotoTheme.palette
+                    val mapDark = !isMonochromeEasterEgg && tileConfig.isMapVisuallyDark(palette.isDark)
 
-                SideEffect {
-                    enableEdgeToEdge(
-                        statusBarStyle = if (isLightboxOpen || mapDark) {
-                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(
-                                android.graphics.Color.TRANSPARENT,
-                                android.graphics.Color.TRANSPARENT
-                            )
-                        },
-                        navigationBarStyle = if (isLightboxOpen || (!isMonochromeEasterEgg && palette.isDark)) {
-                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(
-                                android.graphics.Color.TRANSPARENT,
-                                android.graphics.Color.TRANSPARENT
-                            )
-                        }
+                    SideEffect {
+                        enableEdgeToEdge(
+                            statusBarStyle = if (isLightboxOpen || mapDark) {
+                                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                            } else {
+                                SystemBarStyle.light(
+                                    android.graphics.Color.TRANSPARENT,
+                                    android.graphics.Color.TRANSPARENT
+                                )
+                            },
+                            navigationBarStyle = if (isLightboxOpen || (!isMonochromeEasterEgg && palette.isDark)) {
+                                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                            } else {
+                                SystemBarStyle.light(
+                                    android.graphics.Color.TRANSPARENT,
+                                    android.graphics.Color.TRANSPARENT
+                                )
+                            }
+                        )
+                    }
+
+                    MotoTraceSpatialScreen(
+                        vm = vm,
+                        liveNotifOpenSignal = openTick,
+                        isMonochromeEasterEgg = isMonochromeEasterEgg,
+                        onMonochromeEasterEggChange = { isMonochromeEasterEgg = it },
+                        onLightboxVisibilityChange = { isLightboxOpen = it }
                     )
                 }
-
-                MotoTraceSpatialScreen(
-                    vm = vm,
-                    liveNotifOpenSignal = openTick,
-                    isMonochromeEasterEgg = isMonochromeEasterEgg,
-                    onMonochromeEasterEggChange = { isMonochromeEasterEgg = it },
-                    onLightboxVisibilityChange = { isLightboxOpen = it }
-                )
             }
         }
     }
@@ -205,6 +215,12 @@ private fun MotoTraceSpatialScreen(
     var showSettings by remember { mutableStateOf(false) }
     var lightboxSession by remember { mutableStateOf<LightboxSession?>(null) }
     var renameTarget by remember { mutableStateOf<RideEntity?>(null) }
+    var singleExportTarget by remember { mutableStateOf<RideEntity?>(null) }
+    var showBatchExportDialog by remember { mutableStateOf(false) }
+    var batchSelectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var isExportBusy by remember { mutableStateOf(false) }
+    var pendingSingleSaveRide by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var pendingBatchSavePayload by remember { mutableStateOf<Pair<List<Long>, String>?>(null) }
     var focusTarget by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var scrubLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var externalScrubSample by remember { mutableStateOf<ElevationSample?>(null) }
@@ -236,6 +252,52 @@ private fun MotoTraceSpatialScreen(
             statusIslandExpanded = false
             PassiveTrackingService.startListening(context, forceStartRide = false)
         }
+    }
+
+    fun resolveUriDisplayName(uri: Uri, fallback: String): String = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+        }
+    }.getOrNull() ?: fallback
+
+    val saveSingleGpxLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/gpx+xml")
+    ) { uri ->
+        val pending = pendingSingleSaveRide
+        pendingSingleSaveRide = null
+        if (uri != null && pending != null) {
+            isExportBusy = true
+            val label = resolveUriDisplayName(uri, pending.second)
+            vm.saveSingleGpxToUri(pending.first, uri, label) {
+                isExportBusy = false
+                singleExportTarget = null
+            }
+        } else {
+            isExportBusy = false
+        }
+    }
+
+    val saveBatchZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val pending = pendingBatchSavePayload
+        pendingBatchSavePayload = null
+        if (uri != null && pending != null) {
+            isExportBusy = true
+            val label = resolveUriDisplayName(uri, pending.second)
+            vm.saveBatchZipToUri(pending.first, uri, label) {
+                isExportBusy = false
+                showBatchExportDialog = false
+            }
+        } else {
+            isExportBusy = false
+        }
+    }
+
+    fun openBatchExportModal() {
+        if (rides.isEmpty()) return
+        batchSelectedIds = rides.map { it.id }.toSet()
+        showBatchExportDialog = true
     }
 
     fun clearScrubState() {
@@ -1069,7 +1131,7 @@ private fun MotoTraceSpatialScreen(
                                     onPhotoLoadError = { vm.onPhotoLoadError(it) },
                                     onRescanPhotos = { vm.rescanPhotosForRide(selectedRide.id) },
                                     onRename = { renameTarget = selectedRide },
-                                    onExportGpx = { vm.exportGpx(selectedRide.id) },
+                                    onExportGpx = { singleExportTarget = selectedRide },
                                     onMergePrevious = { vm.mergeWithPreviousRide(selectedRide.id) },
                                     onDelete = { vm.deleteRide(selectedRide.id) }
                                 )
@@ -1106,7 +1168,10 @@ private fun MotoTraceSpatialScreen(
                                     onRescanAllPhotos = { vm.rescanPhotosForAllRides() },
                                     onRescanPhotos = { vm.rescanPhotosForRide(it) },
                                     onRenameRide = { renameTarget = it },
-                                    onExportGpx = { vm.exportGpx(it) },
+                                    onExportGpx = { id ->
+                                        rides.firstOrNull { it.id == id }?.let { singleExportTarget = it }
+                                    },
+                                    onBatchExport = { openBatchExportModal() },
                                     onMergePrevious = { vm.mergeWithPreviousRide(it) },
                                     onDeleteRide = { vm.deleteRide(it) }
                                 )
@@ -1149,11 +1214,85 @@ private fun MotoTraceSpatialScreen(
     if (showSettings) {
         SettingsSheet(
             currentConfig = tileConfig,
+            ridesCount = rides.size,
             onSaveConfig = { vm.updateMapConfig(it) },
+            onOpenBatchExport = { openBatchExportModal() },
             onDismiss = { showSettings = false },
             isEasterEggRunning = isMonochromeEasterEgg,
             onPixelComboStep = { step -> chiptunePlayer.playTapBlip(step) },
             onTriggerPixelEasterEgg = { triggerPixelEasterEgg() }
+        )
+    }
+
+    singleExportTarget?.let { targetRide ->
+        SingleRideExportDialog(
+            ride = targetRide,
+            isBusy = isExportBusy,
+            onSaveToDevice = {
+                val suggested = RideExporter.suggestSingleGpxFileName(targetRide)
+                pendingSingleSaveRide = targetRide.id to suggested
+                saveSingleGpxLauncher.launch(suggested)
+            },
+            onShare = {
+                isExportBusy = true
+                vm.exportGpx(targetRide.id) {
+                    isExportBusy = false
+                    singleExportTarget = null
+                }
+            },
+            onDismiss = {
+                if (!isExportBusy) singleExportTarget = null
+            }
+        )
+    }
+
+    if (showBatchExportDialog && rides.isNotEmpty()) {
+        val validIds = remember(rides, batchSelectedIds) {
+            val existing = rides.map { it.id }.toSet()
+            batchSelectedIds.intersect(existing)
+        }
+        BatchRideExportDialog(
+            rides = rides,
+            selectedIds = validIds,
+            isBusy = isExportBusy,
+            onToggleRide = { id ->
+                batchSelectedIds = if (id in validIds) validIds - id else validIds + id
+            },
+            onSelectAll = { batchSelectedIds = rides.map { it.id }.toSet() },
+            onClearAll = { batchSelectedIds = emptySet() },
+            onSaveToDevice = {
+                val ordered = rides.map { it.id }.filter { it in validIds }
+                if (ordered.isEmpty()) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.toast_export_empty_selection),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    val suggested = RideExporter.suggestBatchZipFileName(ordered.size)
+                    pendingBatchSavePayload = ordered to suggested
+                    saveBatchZipLauncher.launch(suggested)
+                }
+            },
+            onShare = {
+                val ordered = rides.map { it.id }.filter { it in validIds }
+                if (ordered.isEmpty()) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.toast_export_empty_selection),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    isExportBusy = true
+                    vm.shareBatchZip(ordered) {
+                        isExportBusy = false
+                        showBatchExportDialog = false
+                    }
+                }
+            },
+            onDismiss = {
+                if (!isExportBusy) showBatchExportDialog = false
+            }
         )
     }
 
